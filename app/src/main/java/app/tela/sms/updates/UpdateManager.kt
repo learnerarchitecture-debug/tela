@@ -98,9 +98,10 @@ object UpdateManager {
     fun fetchLatestRelease(): Result<UpdateRelease?> {
         var connection: HttpURLConnection? = null
         return try {
-            connection = openConnection(RELEASES_API)
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            connection = openConnectionFollowingRedirects(RELEASES_API) { request ->
+                request.setRequestProperty("Accept", "application/vnd.github+json")
+                request.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -206,38 +207,43 @@ object UpdateManager {
         return null
     }
 
-    /** Returns a positive number when [latest] is newer than [current]. */
-    fun compareVersions(current: String, latest: String): Int {
-        val (currentNumbers, currentPre) = splitVersion(current)
-        val (latestNumbers, latestPre) = splitVersion(latest)
+    /**
+     * Compares two semantic versions like a standard [Comparator]: returns a positive
+     * value when [left] is newer, a negative value when [right] is newer, and zero when
+     * they are equivalent. This makes [isUpdateAvailable] a simple `< 0` check and lets
+     * the newest release sort last.
+     */
+    fun compareVersions(left: String, right: String): Int {
+        val (leftNumbers, leftPre) = splitVersion(left)
+        val (rightNumbers, rightPre) = splitVersion(right)
 
-        val numericCount = maxOf(currentNumbers.size, latestNumbers.size)
+        val numericCount = maxOf(leftNumbers.size, rightNumbers.size)
         for (index in 0 until numericCount) {
-            val currentPart = currentNumbers.getOrElse(index) { 0 }
-            val latestPart = latestNumbers.getOrElse(index) { 0 }
-            if (currentPart != latestPart) return currentPart.compareTo(latestPart)
+            val leftPart = leftNumbers.getOrElse(index) { 0 }
+            val rightPart = rightNumbers.getOrElse(index) { 0 }
+            if (leftPart != rightPart) return leftPart.compareTo(rightPart)
         }
 
         // A final release is newer than any pre-release with the same numeric core.
-        if (currentPre.isEmpty() && latestPre.isEmpty()) return 0
-        if (currentPre.isEmpty()) return 1
-        if (latestPre.isEmpty()) return -1
+        if (leftPre.isEmpty() && rightPre.isEmpty()) return 0
+        if (leftPre.isEmpty()) return 1
+        if (rightPre.isEmpty()) return -1
 
-        val preCount = minOf(currentPre.size, latestPre.size)
+        val preCount = minOf(leftPre.size, rightPre.size)
         for (index in 0 until preCount) {
-            val currentPart = currentPre[index]
-            val latestPart = latestPre[index]
-            val currentNumber = currentPart.toIntOrNull()
-            val latestNumber = latestPart.toIntOrNull()
+            val leftPart = leftPre[index]
+            val rightPart = rightPre[index]
+            val leftNumber = leftPart.toIntOrNull()
+            val rightNumber = rightPart.toIntOrNull()
             val comparison = when {
-                currentNumber != null && latestNumber != null -> currentNumber.compareTo(latestNumber)
-                currentNumber != null -> -1 // numeric identifiers sort before text identifiers
-                latestNumber != null -> 1
-                else -> currentPart.compareTo(latestPart, ignoreCase = true)
+                leftNumber != null && rightNumber != null -> leftNumber.compareTo(rightNumber)
+                leftNumber != null -> -1 // numeric identifiers sort before text identifiers
+                rightNumber != null -> 1
+                else -> leftPart.compareTo(rightPart, ignoreCase = true)
             }
             if (comparison != 0) return comparison
         }
-        return currentPre.size.compareTo(latestPre.size)
+        return leftPre.size.compareTo(rightPre.size)
     }
 
     fun isUpdateAvailable(currentVersion: String, latestTag: String): Boolean =
@@ -288,8 +294,9 @@ object UpdateManager {
 
         var connection: HttpURLConnection? = null
         try {
-            connection = openConnectionFollowingRedirects(apkUrl)
-            connection.setRequestProperty("Accept", "application/octet-stream")
+            connection = openConnectionFollowingRedirects(apkUrl) { request ->
+                request.setRequestProperty("Accept", "application/octet-stream")
+            }
             val code = connection.responseCode
             if (code !in 200..299) {
                 throw IOException("GitHub download failed with HTTP $code.")
@@ -376,17 +383,25 @@ object UpdateManager {
         connection.requestMethod = "GET"
         connection.connectTimeout = CONNECT_TIMEOUT_MS
         connection.readTimeout = READ_TIMEOUT_MS
-        connection.instanceFollowRedirects = true
+        connection.instanceFollowRedirects = false
         connection.setRequestProperty("User-Agent", USER_AGENT)
         return connection
     }
 
-    private fun openConnectionFollowingRedirects(url: String): HttpURLConnection {
+    /**
+     * Opens [url] and follows redirects manually so every hop, including GitHub's
+     * release-asset redirect, is required to use HTTPS. [configure] runs before the
+     * request is sent on every hop.
+     */
+    private fun openConnectionFollowingRedirects(
+        url: String,
+        configure: (HttpURLConnection) -> Unit = {},
+    ): HttpURLConnection {
         var currentUrl = url
         repeat(6) {
             requireHttps(currentUrl)
             val connection = openConnection(currentUrl)
-            connection.instanceFollowRedirects = false
+            configure(connection)
             val code = connection.responseCode
             if (code in 300..399) {
                 val location = connection.getHeaderField("Location")

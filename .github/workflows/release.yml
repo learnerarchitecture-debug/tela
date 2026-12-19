@@ -126,9 +126,11 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          ARGS=(--title "Tela ${TAG}" --notes-file "$NOTES" --verify-tag)
+          if [[ "$TAG" == *-* ]]; then
+            ARGS+=(--prerelease)
+          fi
           gh release create "$TAG" \
             "${{ steps.assets.outputs.apk }}" \
             "${{ steps.assets.outputs.sha }}" \
-            --title "Tela ${TAG}" \
-            --notes-file "$NOTES" \
-            --verify-tag
+            "${ARGS[@]}"

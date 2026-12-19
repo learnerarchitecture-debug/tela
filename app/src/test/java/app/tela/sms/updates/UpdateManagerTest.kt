@@ -28,6 +28,13 @@ class UpdateManagerTest {
     }
 
     @Test
+    fun compareVersionsFollowsComparatorSign() {
+        assertTrue(UpdateManager.compareVersions("0.2.0", "v0.1.9") > 0)
+        assertTrue(UpdateManager.compareVersions("0.1.0-alpha01", "0.1.0-alpha02") < 0)
+        assertEquals(0, UpdateManager.compareVersions("v1.2.3", "1.2.3"))
+    }
+
+    @Test
     fun preReleaseOrderingFollowsSemver() {
         val ordered = listOf(
             "0.1.0-alpha01",

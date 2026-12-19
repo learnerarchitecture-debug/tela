@@ -102,7 +102,9 @@ pull requests.
 6. Copies `app-release.apk` to `release/tela-<tag>-release.apk` and writes
    `release/tela-<tag>-release.apk.sha256`.
 7. Creates the GitHub Release with `gh release create`, attaching the APK and checksum
-   and using the generated notes plus `docs/releases/<tag>.md` when present.
+   and using the generated notes plus `docs/releases/<tag>.md` when present. Tags with
+   a pre-release suffix (for example `v0.2.0-alpha01`) are marked as pre-releases on
+   GitHub; Tela's updater intentionally includes pre-releases.
 
 If any `TELA_*` secret is missing, the workflow fails instead of publishing an
 unsigned APK.
