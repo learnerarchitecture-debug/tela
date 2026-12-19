@@ -13,6 +13,31 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [2.0.0-alpha02] — 2026-12-19
+
+Phase 1 "Vault 2.0" completion: biometric app lock and per-thread security. SMS
+read/send is unchanged.
+
+### Added
+
+- **Biometric app lock:** optional fingerprint/face unlock via `androidx.biometric`
+  (`BiometricPrompt`) on the lock screen, alongside the PIN and device screen-lock paths.
+  Shown only when the device has enrolled biometrics; falls back to PIN otherwise.
+- **Per-thread "secure":** from a conversation menu, mark a thread secure to block
+  screenshots/recents previews (`FLAG_SECURE` while it is open) and hide its message
+  preview in the inbox, with a lock badge. Stored encrypted in `SecureStore`.
+
+### Changed
+
+- `MainActivity` now extends `FragmentActivity` (required by `androidx.biometric`).
+- `versionCode` 5 → 6, `versionName` `2.0.0-alpha01` → `2.0.0-alpha02`.
+
+### Known limitations
+
+- Per-thread "secure" blocks screenshots and hides the inbox preview; it does not add a
+  second auth gate beyond app lock. Per-category lock and full-text search filters remain
+  planned (see `docs/V2_ROADMAP.md`).
+
 ## [2.0.0-alpha01] — 2026-12-19
 
 First **v2.0** alpha — Phase 1 "Vault 2.0" security increment. Builds on the 0.3.x real-SMS
@@ -215,7 +240,8 @@ First runnable preview slice. **Not a working SMS app yet.**
 - No open-source license file yet; GPL-3.0 is planned from v1.1.
 - Debug builds can check updates but cannot install production-signed release APKs.
 
-[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v2.0.0-alpha01...HEAD
+[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v2.0.0-alpha02...HEAD
+[2.0.0-alpha02]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v2.0.0-alpha02
 [2.0.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v2.0.0-alpha01
 [0.3.0-alpha02]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha02
 [0.3.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha01

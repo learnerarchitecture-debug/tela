@@ -26,8 +26,8 @@ android {
         applicationId = "app.tela.sms"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.0-alpha01"
+        versionCode = 6
+        versionName = "2.0.0-alpha02"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -92,6 +92,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.biometric:biometric:1.2.0-alpha05")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")

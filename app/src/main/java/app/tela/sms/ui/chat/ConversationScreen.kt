@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
@@ -107,6 +108,8 @@ fun ConversationScreen(
     onTogglePin: () -> Unit = {},
     onToggleMute: () -> Unit = {},
     isMuted: Boolean = false,
+    isSecured: Boolean = false,
+    onToggleSecure: () -> Unit = {},
     onOtpCopied: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
@@ -164,9 +167,11 @@ fun ConversationScreen(
                     ConversationTopBar(
                         conversation = conversation,
                         isMuted = isMuted,
+                        isSecured = isSecured,
                         onBack = onBack,
                         onTogglePin = onTogglePin,
                         onToggleMute = onToggleMute,
+                        onToggleSecure = onToggleSecure,
                     )
                 },
                 bottomBar = {
@@ -245,9 +250,11 @@ fun ConversationScreen(
 private fun ConversationTopBar(
     conversation: Conversation,
     isMuted: Boolean,
+    isSecured: Boolean,
     onBack: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleMute: () -> Unit,
+    onToggleSecure: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
@@ -330,6 +337,19 @@ private fun ConversationTopBar(
                         onClick = {
                             menuOpen = false
                             onToggleMute()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isSecured) "Unsecure conversation" else "Secure conversation") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onToggleSecure()
                         },
                     )
                 }

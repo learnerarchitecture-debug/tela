@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -241,6 +242,7 @@ fun InboxScreen(
                     ) { conversation ->
                         ConversationRow(
                             conversation = conversation,
+                            isSecured = viewModel.isConversationSecured(conversation),
                             onClick = { viewModel.openConversation(conversation.id) },
                         )
                     }
@@ -284,6 +286,7 @@ fun InboxScreen(
 @Composable
 private fun ConversationRow(
     conversation: Conversation,
+    isSecured: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -329,6 +332,15 @@ private fun ConversationRow(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                     }
+                    if (isSecured) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Secured",
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     Text(
                         text = conversation.lastTimeLabel.ifEmpty { "Now" },
                         style = MaterialTheme.typography.labelSmall,
@@ -353,10 +365,14 @@ private fun ConversationRow(
                 }
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
-                    text = conversation.preview.ifEmpty { "New conversation — say hello." }.replace('\n', ' '),
+                    text = if (isSecured) {
+                        "Secured conversation — preview hidden"
+                    } else {
+                        conversation.preview.ifEmpty { "New conversation — say hello." }.replace('\n', ' ')
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (conversation.unreadCount > 0) scheme.onSurface else scheme.onSurfaceVariant,
-                    fontWeight = if (conversation.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
+                    color = if (conversation.unreadCount > 0 && !isSecured) scheme.onSurface else scheme.onSurfaceVariant,
+                    fontWeight = if (conversation.unreadCount > 0 && !isSecured) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

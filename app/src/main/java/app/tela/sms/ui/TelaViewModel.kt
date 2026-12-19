@@ -169,6 +169,10 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var mutedThreadIds by mutableStateOf(ThreadPrefs.mutedThreadIds(application))
         private set
 
+    /** Thread ids the user secured: screenshots blocked and inbox preview hidden. */
+    var securedThreadIds by mutableStateOf(ThreadPrefs.securedThreadIds(application))
+        private set
+
     var shieldStats by mutableStateOf(ShieldLearning.stats(application))
         private set
 
@@ -385,8 +389,21 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         lockoutUntil = 0L
     }
 
+    /** Called after a successful BiometricPrompt (fingerprint/face) authentication. */
+    fun unlockWithBiometric() {
+        isLocked = false
+        unlockError = null
+        failedUnlockAttempts = 0
+        lockoutUntil = 0L
+    }
+
     fun clearUnlockError() {
         unlockError = null
+    }
+
+    /** Surfaces a biometric/device-credential failure message on the lock screen. */
+    fun reportUnlockError(message: String) {
+        unlockError = message
     }
 
     private fun maybeLockOnResume() {
@@ -639,6 +656,29 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun isConversationMuted(conversation: Conversation): Boolean =
         conversation.threadId?.let { it in mutedThreadIds } ?: false
+
+    /** Toggles the "secure" flag: blocks screenshots/recents and hides the inbox preview. */
+    fun toggleSecureConversation(id: String) {
+        val app = getApplication<Application>()
+        val index = conversations.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val conversation = conversations[index]
+        val threadId = conversation.threadId
+        if (threadId == null) {
+            actionNotice = "Send a message first, then secure this conversation."
+            return
+        }
+        val secured = ThreadPrefs.toggleSecure(app, threadId)
+        securedThreadIds = ThreadPrefs.securedThreadIds(app)
+        actionNotice = if (secured) {
+            "Conversation secured: screenshots blocked and preview hidden."
+        } else {
+            "Conversation unsecured."
+        }
+    }
+
+    fun isConversationSecured(conversation: Conversation): Boolean =
+        conversation.threadId?.let { it in securedThreadIds } ?: false
 
     /** Reloads real SMS from the Telephony provider on a background thread. */
     fun refreshInbox() {
@@ -1105,6 +1145,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                         blockedSenderCount = 0
                         trustedSenderCount = 0
                         mutedThreadIds = emptySet()
+                        securedThreadIds = emptySet()
                         shieldStats = ShieldLearning.stats(app)
                         hasOnboarded = false
                         selectedTab = TelaTab.MESSAGES

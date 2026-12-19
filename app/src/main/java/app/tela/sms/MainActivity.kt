@@ -2,15 +2,17 @@ package app.tela.sms
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.fragment.app.FragmentActivity
 import app.tela.sms.telephony.NotificationHelper
 import app.tela.sms.telephony.TelaIntentRouter
 import app.tela.sms.ui.TelaRoot
 
-class MainActivity : ComponentActivity() {
+// FragmentActivity (a ComponentActivity subclass) is required by androidx.biometric's
+// BiometricPrompt for the optional fingerprint/face app-lock unlock.
+class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()

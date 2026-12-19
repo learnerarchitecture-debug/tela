@@ -24,14 +24,15 @@ low risk, no new heavy dependencies except `androidx.biometric`.
 | Encrypted export / import | Passphrase-protected `.tela` export to a file; import/restore on any device (PBKDF2 mode already exists) | Security + Portability | M | ✅ `2.0.0-alpha01` |
 | Clipboard OTP guard | Auto-clear copied OTP from clipboard after a user-chosen delay | Security | S | ✅ `2.0.0-alpha01` |
 | Security Health Dashboard | One-screen audit + score: lock on? backups encrypted? notifications hidden? one-tap fixes | Security | M | ✅ `2.0.0-alpha01` |
-| Biometric app lock | Fingerprint/face unlock via `androidx.biometric`, on top of PIN + device credential | Security | M | 🔴 next |
-| Per-thread & per-category lock | Gate OTP/Transactions or individual chats behind biometric/PIN | Security | L | 🔴 planned |
-| Per-thread `FLAG_SECURE` | Block screenshots/recents for sensitive threads only | Security | S | 🔴 planned |
-| Full-text search + filters | Search by sender/body/date/category/has-OTP; advanced filter chips | Essential | M | 🔴 planned |
+| Biometric app lock | Fingerprint/face unlock via `androidx.biometric`, on top of PIN + device credential | Security | M | ✅ `2.0.0-alpha02` |
+| Per-thread secure (`FLAG_SECURE` + hidden preview) | Block screenshots/recents and hide the inbox preview for a marked thread | Security | M | ✅ `2.0.0-alpha02` |
+| Full-text search + filters | Search by sender/body already ships; date/has-OTP filter chips are an optional refinement | Essential | S | ✅ core shipped |
+| Per-category lock | Gate whole categories (OTP/Transactions) behind auth | Security | L | 🔴 optional / future |
 
-**Shipped in `2.0.0-alpha01`:** encrypted export/import, clipboard OTP guard, Security Health
-Dashboard. **Still in Phase 1:** biometric lock, per-thread/category lock, per-thread
-`FLAG_SECURE`, full-text search.
+**Phase 1 is essentially complete** (`2.0.0-alpha02`): encrypted export/import, clipboard OTP
+guard, Security Health Dashboard, biometric app lock and per-thread secure. Full-text search
+(name/address/body + category filters) already ships; date/has-OTP chips and per-category lock
+are optional refinements.
 
 **Phase 1 exit criteria:** biometric + PIN lock enforced; export/import round-trips an
 encrypted backup; health dashboard reflects real state; search filters real inbox; unit tests

@@ -87,6 +87,9 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
     TelaTheme(themeMode = viewModel.themeMode) {
         val darkTheme = LocalTelaDarkTheme.current
         val view = LocalView.current
+        val activeSecured = viewModel.conversations
+            .firstOrNull { it.id == viewModel.activeConversationId }
+            ?.let { viewModel.isConversationSecured(it) } ?: false
 
         // Light icons on the dark launch screen; theme-aware icons everywhere else.
         SideEffect {
@@ -100,7 +103,7 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
         // App lock: block screenshots/recents previews and obscured-window taps while locked.
         SideEffect {
             val window = view.context.findActivity()?.window ?: return@SideEffect
-            if (viewModel.appLockEnabled) {
+            if (viewModel.appLockEnabled || activeSecured) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -168,6 +171,8 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     onTogglePin = { viewModel.togglePinConversation(conversation.id) },
                     onToggleMute = { viewModel.toggleMuteConversation(conversation.id) },
                     isMuted = viewModel.isConversationMuted(conversation),
+                    isSecured = viewModel.isConversationSecured(conversation),
+                    onToggleSecure = { viewModel.toggleSecureConversation(conversation.id) },
                     onOtpCopied = { viewModel.protectClipboardOtp() },
                 )
             }

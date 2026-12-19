@@ -3,8 +3,14 @@ package app.tela.sms.ui.security
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.app.KeyguardManager
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +75,15 @@ fun AppLockScreen(viewModel: TelaViewModel) {
         if (result.resultCode == Activity.RESULT_OK) {
             viewModel.unlockWithDeviceCredential()
         }
+    }
+
+    val activity = remember(context) { context.findFragmentActivity() }
+    val canUseBiometric = remember(context) {
+        BiometricManager.from(context)
+            .canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
     var pin by remember { mutableStateOf("") }
@@ -197,6 +212,54 @@ fun AppLockScreen(viewModel: TelaViewModel) {
                         Text("Use device screen lock")
                     }
                 }
+                if (canUseBiometric && activity != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val executor = ContextCompat.getMainExecutor(activity)
+                            val prompt = BiometricPrompt(
+                                activity,
+                                executor,
+                                object : BiometricPrompt.AuthenticationCallback() {
+                                    override fun onAuthenticationSucceeded(
+                                        result: BiometricPrompt.AuthenticationResult,
+                                    ) {
+                                        viewModel.unlockWithBiometric()
+                                    }
+
+                                    override fun onAuthenticationError(
+                                        errorCode: Int,
+                                        errString: CharSequence,
+                                    ) {
+                                        viewModel.reportUnlockError(errString.toString())
+                                    }
+                                },
+                            )
+                            val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                                .setTitle("Unlock Tela")
+                                .setSubtitle("Use your fingerprint or face to open Tela")
+                                .setNegativeButtonText("Use PIN")
+                                .setAllowedAuthenticators(
+                                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                        BiometricManager.Authenticators.BIOMETRIC_WEAK,
+                                )
+                                .build()
+                            prompt.authenticate(promptInfo)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fingerprint,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Use fingerprint / face")
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
@@ -206,4 +269,10 @@ fun AppLockScreen(viewModel: TelaViewModel) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
 }
