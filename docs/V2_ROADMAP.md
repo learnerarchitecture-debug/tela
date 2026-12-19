@@ -14,7 +14,7 @@ clearly marked and never presented as shipped.
 
 ---
 
-## Phase 1 — `2.0.0-alpha01`: Vault 2.0 Security + Search
+## Phase 1 — Vault 2.0 Security + Search (COMPLETE: `2.0.0-alpha01` + `2.0.0-alpha02`)
 
 Builds directly on `SecureStore`, `BackupCodec`, `AppLockStore`, `InboxScreen`. High value,
 low risk, no new heavy dependencies except `androidx.biometric`.
@@ -40,7 +40,10 @@ green; lint clean.
 
 ---
 
-## Phase 2 — `2.0.0-alpha02`: Flow 2.0 Automation Engine
+## Phase 2 — `2.0.0-alpha03`: Flow 2.0 Automation Engine
+
+> **Detailed implementation spec:** [V2_PHASE2_FLOW_AUTOMATION.md](V2_PHASE2_FLOW_AUTOMATION.md)
+> — data models, storage keys, function signatures, UI, edge cases, acceptance criteria and tests.
 
 The strongest automation story. Builds on `FlowAutomation`, `QuietHours`, `DraftStore`,
 `ThreadPrefs`, `SenderOverrides`.
@@ -60,7 +63,11 @@ hides without deleting; digest summarizes; tests green.
 
 ---
 
-## Phase 3 — `2.0.0-alpha03`: MMS + Messaging Core
+## Phase 3 — `2.0.0-alpha04`: MMS + Messaging Core
+
+> **Detailed implementation spec:** [V2_PHASE3_MMS_CORE.md](V2_PHASE3_MMS_CORE.md)
+> — MMS receive/view/send architecture, carrier-config handling, contact cards, per-contact SIM
+> and on-device translation, with an honest risk assessment.
 
 Closes the #1 honest gap. The heaviest phase.
 
@@ -76,7 +83,7 @@ offline; no regression to SMS; tests green.
 
 ---
 
-## Phase 4 — `2.0.0-alpha04`: AI Shield + Tela Ledger
+## Phase 4 — `2.0.0-alpha05`: AI Shield + Tela Ledger
 
 The AI and unique-India story. Builds on `ShieldEngine`, `AdaptiveShield`, `LinkRiskAnalyzer`.
 
