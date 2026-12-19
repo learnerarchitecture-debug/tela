@@ -13,6 +13,16 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [0.3.0-alpha02] — 2026-12-19
+
+Updater verification build. No functional changes from `0.3.0-alpha01`; published to verify
+in-app auto-update end to end — a `v0.3.0-alpha01` release install detects, downloads and
+confirms this newer version automatically.
+
+### Changed
+
+- `versionCode` 3 → 4, `versionName` `0.3.0-alpha01` → `0.3.0-alpha02`.
+
 ## [0.3.0-alpha01] — 2026-12-19
 
 Hardening release: security, adaptive Shield, Flow automation and a cleaner updater.
@@ -177,7 +187,8 @@ First runnable preview slice. **Not a working SMS app yet.**
 - No open-source license file yet; GPL-3.0 is planned from v1.1.
 - Debug builds can check updates but cannot install production-signed release APKs.
 
-[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v0.3.0-alpha01...HEAD
+[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v0.3.0-alpha02...HEAD
+[0.3.0-alpha02]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha02
 [0.3.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha01
 [0.2.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.2.0-alpha01
 [0.1.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.1.0-alpha01
