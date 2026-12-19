@@ -43,6 +43,26 @@ cellular network; ideally test on a second device or with a trusted number you c
 > to clean, and back up first if needed (backups are plain unencrypted JSON in app-private
 > storage).
 
+### Google Play Protect blocks the sideloaded APK
+
+Play Protect blocks installing APKs from outside the Play Store that request SMS
+permissions (`READ_SMS`, `RECEIVE_SMS`, `SEND_SMS`), even though Tela only uses them
+after you grant access and make it the default SMS app. This is a Play Protect policy
+block on sensitive permissions, not a build or signature error.
+
+Options when Play Protect shows **"App blocked to protect your device"**:
+
+1. Temporarily turn off **Play Store → profile icon → Play Protect → ⚙ → Scan apps with
+   Play Protect**, install the APK again, then (optionally) turn scanning back on.
+   On Xiaomi/Redmi POCO devices also check **Security → ⚙** for install/virus scanning.
+2. Install over USB with `adb install -r <apk>` from `platform-tools` (allow USB
+   debugging on the phone first).
+3. If your phone offers **More details → Install anyway**, use it.
+
+Release-signed APKs still request SMS permissions and may be flagged the same way when
+sideloaded. Downloading from the Play Store or installing via `adb` avoids the
+sideload dialog.
+
 ### Launch and onboarding
 
 - [ ] Cold launch shows the branded splash and 2.6 s Compose launch animation, then
