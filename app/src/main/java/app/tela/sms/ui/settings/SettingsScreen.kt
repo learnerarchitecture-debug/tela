@@ -78,6 +78,8 @@ import app.tela.sms.BuildConfig
 import app.tela.sms.R
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.ThemeMode
+import app.tela.sms.ui.SmsSetupActions
+import app.tela.sms.ui.SmsSetupCard
 import app.tela.sms.ui.TelaViewModel
 import app.tela.sms.ui.components.TelaIconTile
 import app.tela.sms.ui.theme.TelaSaffron
@@ -85,13 +87,16 @@ import app.tela.sms.ui.theme.TelaSignal
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(viewModel: TelaViewModel) {
+fun SettingsScreen(
+    viewModel: TelaViewModel,
+    smsActions: SmsSetupActions,
+) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var cleanSlateDialogScope by remember { mutableStateOf<CleanSlateScope?>(null) }
 
-    val conversationCount = viewModel.conversations.size
-    val messageCount = viewModel.totalMessages()
+    val conversationCount = viewModel.storedConversationCount()
+    val messageCount = viewModel.storedMessageCount()
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -116,7 +121,8 @@ fun SettingsScreen(viewModel: TelaViewModel) {
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "Preview build ${BuildConfig.VERSION_NAME}",
+                            text = "${BuildConfig.VERSION_NAME}  •  " +
+                                if (viewModel.smsReady) "Real SMS active" else "SMS setup needed",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -125,7 +131,13 @@ fun SettingsScreen(viewModel: TelaViewModel) {
             }
 
             item(key = "app") {
-                AppCard()
+                AppCard(smsReady = viewModel.smsReady)
+            }
+
+            if (!viewModel.smsReady) {
+                item(key = "sms-setup") {
+                    SmsSetupCard(viewModel = viewModel, actions = smsActions)
+                }
             }
 
             item(key = "appearance") {
@@ -180,7 +192,7 @@ fun SettingsScreen(viewModel: TelaViewModel) {
                             title = "Shield scanning",
                             subtitle = "Classify every incoming message on-device",
                             checked = viewModel.shieldEnabled,
-                            onCheckedChange = { viewModel.shieldEnabled = it },
+                            onCheckedChange = viewModel::updateShieldEnabled,
                         )
                         SettingDivider()
                         ToggleRow(
@@ -188,7 +200,7 @@ fun SettingsScreen(viewModel: TelaViewModel) {
                             title = "Hide OTPs on lock screen",
                             subtitle = "Mask verification codes in lock-screen notifications",
                             checked = viewModel.hideOtpOnLockScreen,
-                            onCheckedChange = { viewModel.hideOtpOnLockScreen = it },
+                            onCheckedChange = viewModel::updateHideOtpOnLockScreen,
                         )
                         SettingDivider()
                         ToggleRow(
@@ -196,7 +208,7 @@ fun SettingsScreen(viewModel: TelaViewModel) {
                             title = "Hide message previews",
                             subtitle = "Show only the sender name in notifications",
                             checked = viewModel.hideNotificationContent,
-                            onCheckedChange = { viewModel.hideNotificationContent = it },
+                            onCheckedChange = viewModel::updateHideNotificationContent,
                         )
                     }
                 }
@@ -206,24 +218,41 @@ fun SettingsScreen(viewModel: TelaViewModel) {
                 Column {
                     SettingsSectionTitle("Messaging")
                     SettingsCard {
-                        ToggleRow(
-                            icon = Icons.Rounded.Wifi,
-                            title = "Auto-download MMS on Wi-Fi only",
-                            subtitle = "Avoid using mobile data for picture messages",
-                            checked = viewModel.autoDownloadMmsOnWifiOnly,
-                            onCheckedChange = { viewModel.autoDownloadMmsOnWifiOnly = it },
-                        )
-                        SettingDivider()
                         InfoRow(
                             icon = Icons.Rounded.Sms,
                             title = "Default SMS app",
-                            subtitle = "Required to send, receive and delete SMS and MMS on your SIMs.",
-                            pillText = "Next milestone",
+                            subtitle = if (viewModel.isDefaultSmsApp) {
+                                "Tela is the default SMS app on this phone."
+                            } else {
+                                "Required to read, send, receive and delete real SMS on your SIMs."
+                            },
+                            pillText = if (viewModel.isDefaultSmsApp) "Active" else "Not set",
+                        )
+                        SettingDivider()
+                        InfoRow(
+                            icon = Icons.Rounded.Wifi,
+                            title = "SMS permissions",
+                            subtitle = if (viewModel.hasSmsPermissions) {
+                                "Read, receive and send SMS are allowed. Contacts and notifications are optional."
+                            } else {
+                                "Allow SMS permissions so Tela can load your real inbox and send messages."
+                            },
+                            pillText = if (viewModel.hasSmsPermissions) "Allowed" else "Needed",
+                        )
+                        SettingDivider()
+                        InfoRow(
+                            icon = Icons.Rounded.Wifi,
+                            title = "MMS (picture messages)",
+                            subtitle = "Not supported yet. An incoming MMS shows a notification only; downloading, viewing and sending MMS are planned.",
+                            pillText = "Planned",
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         CardNote(
-                            "Preview build: no real SMS or MMS is read, sent or deleted yet. " +
-                                "Toggles on this screen are kept for this session only.",
+                            if (viewModel.smsReady) {
+                                "Tela reads and sends real SMS through Android's Telephony provider. Message text stays on this phone. Clean Slate deletes SMS and MMS from the system store."
+                            } else {
+                                "Android only lets the default SMS app read, send and delete real SMS. Complete SMS setup above to load your inbox."
+                            },
                         )
                     }
                 }
@@ -233,19 +262,22 @@ fun SettingsScreen(viewModel: TelaViewModel) {
                 Column {
                     SettingsSectionTitle("Security & privacy")
                     SettingsCard {
-                        ToggleRow(
+                        InfoRow(
                             icon = Icons.Rounded.Fingerprint,
                             title = "App lock",
-                            subtitle = "Require biometric or PIN to open Tela. Stored for this preview — enforcement lands with Tela Vault.",
-                            checked = viewModel.appLockEnabled,
-                            onCheckedChange = { viewModel.appLockEnabled = it },
+                            subtitle = "Require biometric or PIN to open Tela. Not enforced yet; planned with Tela Vault.",
+                            pillText = "Planned",
                         )
                         SettingDivider()
                         InfoRow(
                             icon = Icons.Rounded.Security,
                             title = "Tela Vault encryption",
-                            subtitle = "Encrypted app data and encrypted backups are planned for the security milestone.",
+                            subtitle = "Encrypted app data and encrypted backups are not implemented yet; planned for the security milestone.",
                             pillText = "Planned",
+                        )
+                        SettingDivider()
+                        CardNote(
+                            "Blocked senders: ${viewModel.blockedSenderCount}  •  Trusted senders: ${viewModel.trustedSenderCount}. Stored only in Tela's app-private preferences.",
                         )
                     }
                 }
@@ -281,13 +313,13 @@ fun SettingsScreen(viewModel: TelaViewModel) {
                         AboutRow(
                             icon = Icons.Rounded.Lock,
                             title = "Tela ${BuildConfig.VERSION_NAME}",
-                            subtitle = "Private texting, made for India. Public preview source; GPL-3.0 planned from v1.1.",
+                            subtitle = "Private texting, made for India. Open source; GPL-3.0 planned from v1.1.",
                         )
                         SettingDivider()
                         AboutRow(
                             icon = Icons.Rounded.CheckCircle,
                             title = "No ads. No trackers. No cloud inbox.",
-                            subtitle = "In the finished app, message content stays on your phone.",
+                            subtitle = "Real SMS is read and sent on your phone. Nothing is uploaded by Tela.",
                         )
                     }
                 }
@@ -310,24 +342,25 @@ fun SettingsScreen(viewModel: TelaViewModel) {
             messageCount = messageCount,
             onDismiss = { cleanSlateDialogScope = null },
             onConfirm = { chosenScope, backupFirst ->
-                val result = viewModel.cleanSlate(chosenScope, backupFirst)
                 cleanSlateDialogScope = null
-                if (!result.success) {
-                    scope.launch {
-                        snackbarHostState.showSnackbar(result.error ?: "Clean Slate could not be completed.")
-                    }
-                } else if (chosenScope == CleanSlateScope.ALL_CONVERSATIONS) {
-                    val backupNote = if (result.backupSaved) {
-                        " Backup saved as ${result.backupFileName} (app storage)."
-                    } else {
-                        ""
-                    }
-                    scope.launch {
-                        snackbarHostState.showSnackbar(
-                            "Deleted ${result.conversationsDeleted} conversations and " +
-                                "${result.messagesDeleted} messages permanently.$backupNote",
-                            duration = androidx.compose.material3.SnackbarDuration.Long,
-                        )
+                viewModel.cleanSlate(chosenScope, backupFirst) { result ->
+                    if (!result.success) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(result.error ?: "Clean Slate could not be completed.")
+                        }
+                    } else if (chosenScope == CleanSlateScope.ALL_CONVERSATIONS) {
+                        val backupNote = if (result.backupSaved) {
+                            " Backup saved as ${result.backupFileName} (app storage)."
+                        } else {
+                            ""
+                        }
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Deleted ${result.conversationsDeleted} conversations and " +
+                                    "${result.messagesDeleted} messages permanently.$backupNote",
+                                duration = androidx.compose.material3.SnackbarDuration.Long,
+                            )
+                        }
                     }
                 }
             },
@@ -336,7 +369,7 @@ fun SettingsScreen(viewModel: TelaViewModel) {
 }
 
 @Composable
-private fun AppCard() {
+private fun AppCard(smsReady: Boolean) {
     val scheme = MaterialTheme.colorScheme
     SettingsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -376,7 +409,7 @@ private fun AppCard() {
                                 .background(TelaSaffron),
                         )
                         Text(
-                            text = "Preview build • SMS engine not connected yet",
+                            text = if (smsReady) "Real SMS active • MMS & Vault planned" else "SMS setup needed",
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -401,7 +434,7 @@ private fun AppCard() {
                     color = scheme.onSurface,
                 )
                 Text(
-                    text = "Tela is an India-first SMS app. Public preview source; GPL-3.0 planned for v1.1.",
+                    text = "Tela is an India-first SMS app. Open source; GPL-3.0 planned for v1.1.",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -647,8 +680,8 @@ private fun CleanSlateCard(
 
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Delete every conversation or reset the whole app. Clean Slate keeps no recycle bin " +
-                    "and no hidden copy. You can save a backup first if you want one.",
+                text = "Permanently deletes every SMS and MMS from Android's Telephony store, or resets the whole app. " +
+                    "Clean Slate keeps no recycle bin and no hidden copy. You can save a plain JSON backup first.",
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 18.sp,
             )
@@ -837,7 +870,7 @@ private fun CleanSlateDialog(
                             color = scheme.onSurface,
                         )
                         Text(
-                            text = "Writes a JSON snapshot to Tela's app storage before deleting. If the backup fails, nothing is deleted.",
+                            text = "Writes a plain JSON snapshot to Tela's app storage before deleting. It is not encrypted yet. If the backup fails, nothing is deleted.",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                         )

@@ -2,9 +2,9 @@
 
 ## Supported versions
 
-Tela is currently a **preview build** (`0.1.0-alpha01`). There is no production or stable
-release yet. Security fixes are applied to the `main` branch and the latest published
-pre-release.
+Tela is currently an **alpha build** (`0.2.0-alpha01`) with real SMS support. There is no
+production or stable release yet. Security fixes are applied to the `main` branch and the
+latest published pre-release.
 
 ## Reporting a vulnerability
 
@@ -22,12 +22,12 @@ Direct link:
 Please include only the minimum data needed to reproduce the issue. Do not include real
 SMS content, phone numbers or personal data from anyone else's device.
 
-This is a volunteer preview project, so responses are best-effort. There is no bug bounty
+This is a volunteer alpha project, so responses are best-effort. There is no bug bounty
 program.
 
-## Security model (preview)
+## Security model (alpha)
 
-What the preview does today:
+What the app does today:
 
 - **Updater transport:** GitHub Releases API and asset downloads are HTTPS-only; the
   updater refuses non-HTTPS URLs and redirects. The manifest disables cleartext traffic.
@@ -38,25 +38,32 @@ What the preview does today:
   package installer via a FileProvider restricted to `files/updates/`.
 - **No telemetry:** no analytics, ads or cloud sync; update requests send only standard
   HTTP headers including the app version in the User-Agent.
-- **Preview data:** sample conversations are in memory; Clean Slate backups are plain
-  JSON in app-private storage.
+- **Real SMS on-device:** Tela reads, sends, receives and deletes SMS only through
+  Android's Telephony provider while it is the default SMS app and has the required
+  runtime permissions. Message text is not uploaded by Tela.
+- **Notifications:** incoming SMS notifications respect Tela's hide-preview and OTP
+  lock-screen masking preferences (subject to Android's notification permission and
+  channel settings).
+- **Local overrides:** blocked/trusted sender lists live in app-private SharedPreferences.
+- **Backups:** Clean Slate backups are **plain unencrypted JSON** in app-private storage
+  (`files/backups/`), written only when the user leaves backup-first enabled.
 
 What is **not** implemented or enforced yet (do not rely on it):
 
-- Real SMS/MMS sending, receiving, reading or deletion.
-- Default SMS app role handling.
+- MMS download, viewing or sending; the WAP-push receiver only posts a notification.
 - App lock (biometric/PIN) enforcement.
 - Tela Vault encrypted storage or encrypted backups.
-- OTP masking in notifications (there are no SMS notifications yet).
 - Certificate pinning for GitHub API hosts.
+- A compact ML classifier (the deterministic rule engine is the only classifier).
 
 ## Out of scope
 
 - Issues in Android itself, GitHub, carrier networks, or third-party apps.
 - Social engineering or physical access attacks against an unlocked device.
-- Reports that only restate the known preview limitations listed above.
+- Reports that only restate the known alpha limitations listed above.
 
 ## Safe testing
 
-Only test on devices you own or have explicit permission to use. Do not use real
-sensitive SMS content in preview backups.
+Only test on devices you own or have explicit permission to use. Clean Slate backups
+contain plaintext SMS content in app-private storage; do not share backups or use shared
+devices for sensitive messages.

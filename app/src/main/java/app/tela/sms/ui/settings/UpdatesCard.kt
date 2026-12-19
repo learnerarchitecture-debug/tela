@@ -415,7 +415,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Public preview source • GPL-3.0 planned from v1.1",
+                    text = "Open alpha source • GPL-3.0 planned from v1.1",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )

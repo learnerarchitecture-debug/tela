@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a problem with the Tela preview build
+description: Report a problem with the Tela alpha build
 title: "[Bug]: "
 labels:
   - bug
@@ -14,7 +14,7 @@ body:
     attributes:
       label: Tela version
       description: Shown in Settings or in the release file name.
-      placeholder: "0.1.0-alpha01"
+      placeholder: "0.2.0-alpha01"
     validations:
       required: true
   - type: dropdown

@@ -70,27 +70,27 @@ private val pages = listOf(
     OnboardPage(
         eyebrow = "CELLULAR-FIRST",
         title = "Your messages, on your network.",
-        body = "Tela is built for native SMS and MMS over cellular — no account, no Tela server, and no data plan needed for SMS. Dual-SIM ready for India.",
+        body = "Tela reads and sends real SMS over cellular once it is your default SMS app — no account, no Tela server, and no data plan needed for SMS. Dual-SIM ready for India.",
         features = listOf(
             "SMS works even without mobile data",
-            "MMS, delivery reports and dual-SIM control",
+            "Real inbox, sending and delivery reports",
             "Designed for Indian networks and numbering",
         ),
     ),
     OnboardPage(
         eyebrow = "TELA SHIELD",
         title = "Spam and fraud, flagged on your phone.",
-        body = "Tela Shield's on-device rule engine already classifies the preview inbox — KYC scams, fake parcel alerts, electricity-bill threats and OTP theft — with a plain-English reason for every flag. Real incoming SMS scanning arrives with the Telephony milestone; message text never leaves your phone.",
+        body = "Tela Shield's on-device rule engine classifies real incoming SMS — KYC scams, fake parcel alerts, electricity-bill threats and OTP theft — with a plain-English reason for every flag. Message text never leaves your phone.",
         features = listOf(
-            "Preview classifier runs on-device",
+            "Real inbox classifier runs on-device",
             "KYC, parcel and bill-scam patterns",
-            "OTP masking planned for notifications",
+            "OTP masking on the lock screen",
         ),
     ),
     OnboardPage(
         eyebrow = "PRIVATE BY DESIGN",
         title = "Local first. Source from v1.1.",
-        body = "The preview keeps its sample messages on your phone with no ads, no trackers and no cloud inbox. Tela Vault encryption and app lock enforcement arrive with the security milestone. The source is public now, with GPL-3.0 planned from v1.1.",
+        body = "Tela reads and sends real SMS on your phone with no ads, no trackers and no cloud inbox. MMS, Tela Vault encryption and app lock enforcement are not built yet. The source is public now, with GPL-3.0 planned from v1.1.",
         features = listOf(
             "No ads, trackers or cloud inbox",
             "Tela Vault encryption planned",
@@ -260,7 +260,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Preview build • SMS engine connection is the next milestone",
+            text = "Alpha build • Set Tela as your default SMS app to read and send real SMS",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -491,7 +491,7 @@ private fun PrivacyArt() {
                 .align(Alignment.TopStart)
                 .padding(start = 16.dp, top = 16.dp),
             icon = Icons.Rounded.Lock,
-            text = "Local preview data",
+            text = "Local SMS on your phone",
             contentColor = TelaSignal,
         )
         FloatChip(

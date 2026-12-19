@@ -77,6 +77,7 @@ import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.Message
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.telephony.TelephonyFormatting
 import app.tela.sms.ui.components.CategoryBadge
 import app.tela.sms.ui.components.TelaAvatar
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
@@ -87,9 +88,13 @@ import kotlinx.coroutines.launch
 fun ConversationScreen(
     conversation: Conversation,
     onBack: () -> Unit,
-    onSend: (String) -> Unit,
+    onSend: (String) -> Boolean,
     onTrustSender: () -> Unit,
     onBlockSender: () -> Unit,
+    draftPrefill: String? = null,
+    onDraftPrefillConsumed: () -> Unit = {},
+    notice: String? = null,
+    onNoticeShown: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -99,6 +104,22 @@ fun ConversationScreen(
     val clipboard = LocalClipboardManager.current
     var draft by rememberSaveable(conversation.id) { mutableStateOf("") }
     val flagged = conversation.category == TelaCategory.FRAUD || conversation.category == TelaCategory.SPAM
+    val latestTimestamp = conversation.messages.lastOrNull()?.timestamp ?: 0L
+    val dateHeader = remember(latestTimestamp) { TelephonyFormatting.formatDateHeader(latestTimestamp) }
+
+    LaunchedEffect(draftPrefill) {
+        if (!draftPrefill.isNullOrEmpty()) {
+            draft = draftPrefill
+            onDraftPrefillConsumed()
+        }
+    }
+
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            onNoticeShown()
+            snackbarHostState.showSnackbar(notice)
+        }
+    }
 
     LaunchedEffect(conversation.messages.size) {
         if (conversation.messages.isNotEmpty()) {
@@ -135,15 +156,14 @@ fun ConversationScreen(
                         onDraftChange = { draft = it },
                         onSend = {
                             val trimmed = draft.trim()
-                            if (trimmed.isNotEmpty()) {
-                                onSend(trimmed)
+                            if (trimmed.isNotEmpty() && onSend(trimmed)) {
                                 draft = ""
                             }
                         },
                         onAttach = {
                             scope.launch {
                                 snackbarHostState.showSnackbar(
-                                    "MMS attachments arrive with the Telephony milestone",
+                                    "MMS attachments are not supported yet in this build",
                                 )
                             }
                         },
@@ -175,7 +195,7 @@ fun ConversationScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             item(key = "date-separator") {
-                                DateSeparator()
+                                DateSeparator(dateHeader)
                             }
                             itemsIndexed(
                                 items = conversation.messages,
@@ -337,7 +357,7 @@ private fun SafetyBanner(
 }
 
 @Composable
-private fun DateSeparator() {
+private fun DateSeparator(label: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -346,7 +366,7 @@ private fun DateSeparator() {
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = "TODAY",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             letterSpacing = 1.4.sp,
@@ -489,7 +509,7 @@ private fun EmptyThread(modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Type a message below. Sending stays inside this preview until Tela is connected to your SIM.",
+            text = "Type a message below to send a real SMS from your SIM. Replies arrive in this thread.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

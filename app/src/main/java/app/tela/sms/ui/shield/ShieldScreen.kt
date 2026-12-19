@@ -234,7 +234,7 @@ private fun ShieldHeroCard(
                     )
                     Text(
                         text = if (shieldOn) {
-                            "Checking messages on this phone — no network needed"
+                            "Checking real incoming SMS on this phone — no network needed"
                         } else {
                             "Turn Shield back on in Settings to resume scanning"
                         },
@@ -546,8 +546,8 @@ private fun HowShieldDecides() {
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Text(
-                    text = "Preview build: this classifier is a deterministic on-device rule engine. " +
-                        "The compact ML model for ambiguous messages is planned. Message text never leaves your phone.",
+                    text = "Tela Shield classifies incoming SMS on this phone with a deterministic rule engine. " +
+                        "A compact ML model for ambiguous messages is planned. Message text never leaves your phone.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp),

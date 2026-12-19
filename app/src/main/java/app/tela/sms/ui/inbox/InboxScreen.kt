@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -36,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.InboxFilter
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.ui.SmsSetupActions
+import app.tela.sms.ui.SmsSetupCard
 import app.tela.sms.ui.TelaViewModel
 import app.tela.sms.ui.components.CategoryBadge
 import app.tela.sms.ui.components.TelaAvatar
@@ -58,11 +62,18 @@ import app.tela.sms.ui.components.TelaIconTile
 import app.tela.sms.ui.components.UnreadCountBadge
 
 @Composable
-fun InboxScreen(viewModel: TelaViewModel) {
+fun InboxScreen(
+    viewModel: TelaViewModel,
+    smsActions: SmsSetupActions,
+) {
     var selectedFilter by rememberSaveable { mutableStateOf(InboxFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showNewMessage by remember { mutableStateOf(false) }
+    val composeRequest = viewModel.composeRequest
+    LaunchedEffect(composeRequest) {
+        if (composeRequest != null) showNewMessage = true
+    }
 
     val allConversations = viewModel.conversations
     val filteredConversations = remember(allConversations.toList(), selectedFilter, searchQuery) {
@@ -88,6 +99,8 @@ fun InboxScreen(viewModel: TelaViewModel) {
 
     val unreadTotal = allConversations.sumOf { it.unreadCount }
     val subtitle = when {
+        !viewModel.smsReady -> "SMS setup needed to read your real inbox"
+        viewModel.isLoadingInbox && allConversations.isEmpty() -> "Loading messages…"
         allConversations.isEmpty() -> "No conversations yet"
         unreadTotal > 0 -> "$unreadTotal unread  •  ${allConversations.size} conversations"
         else -> "${allConversations.size} conversations  •  All caught up"
@@ -186,15 +199,28 @@ fun InboxScreen(viewModel: TelaViewModel) {
                 }
             }
 
-            if (filteredConversations.isEmpty()) {
+            if (!viewModel.smsReady) {
+                SmsSetupCard(
+                    viewModel = viewModel,
+                    actions = smsActions,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+            }
+
+            if (viewModel.isLoadingInbox && allConversations.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            } else if (filteredConversations.isEmpty()) {
                 EmptyInbox(
                     hasAnyConversations = allConversations.isNotEmpty(),
+                    smsReady = viewModel.smsReady,
                     modifier = Modifier.weight(1f),
-                    onReloadSample = {
-                        viewModel.reloadSampleInbox()
-                        selectedFilter = InboxFilter.ALL
-                        searchQuery = ""
-                    },
                     onClearFilters = {
                         selectedFilter = InboxFilter.ALL
                         searchQuery = ""
@@ -203,7 +229,9 @@ fun InboxScreen(viewModel: TelaViewModel) {
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -235,12 +263,19 @@ fun InboxScreen(viewModel: TelaViewModel) {
         }
     }
 
-    if (showNewMessage) {
+    if (showNewMessage || composeRequest != null) {
         NewMessageDialog(
-            onDismiss = { showNewMessage = false },
-            onCreate = { name, address ->
+            initialName = composeRequest?.name.orEmpty(),
+            initialAddress = composeRequest?.address.orEmpty(),
+            initialMessage = composeRequest?.body.orEmpty(),
+            onDismiss = {
                 showNewMessage = false
-                viewModel.startConversation(name, address)
+                viewModel.consumeComposeRequest()
+            },
+            onCreate = { name, address, message ->
+                showNewMessage = false
+                viewModel.consumeComposeRequest()
+                viewModel.startConversation(name, address, message)
             },
         )
     }
@@ -333,7 +368,7 @@ private fun ConversationRow(
 @Composable
 private fun EmptyInbox(
     hasAnyConversations: Boolean,
-    onReloadSample: () -> Unit,
+    smsReady: Boolean,
     onClearFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -350,37 +385,47 @@ private fun EmptyInbox(
         )
         Spacer(modifier = Modifier.height(18.dp))
         Text(
-            text = if (hasAnyConversations) "No messages match" else "Your inbox is clear",
+            text = when {
+                hasAnyConversations -> "No messages match"
+                !smsReady -> "Your real inbox will appear here"
+                else -> "No messages yet"
+            },
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = if (hasAnyConversations) {
-                "Try a different filter or search term."
-            } else {
-                "Clean Slate removed every message from this preview session. This is a safe place to start fresh."
+            text = when {
+                hasAnyConversations -> "Try a different filter or search term."
+                !smsReady -> "Finish the SMS setup above and Tela will load the conversations already on your SIM."
+                else -> "New SMS you send or receive will appear here. Messages stay on this phone."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(14.dp))
-        TextButton(onClick = if (hasAnyConversations) onClearFilters else onReloadSample) {
-            Text(if (hasAnyConversations) "Clear filters" else "Reload sample inbox")
+        if (hasAnyConversations) {
+            Spacer(modifier = Modifier.height(14.dp))
+            TextButton(onClick = onClearFilters) {
+                Text("Clear filters")
+            }
         }
     }
 }
 
 @Composable
 private fun NewMessageDialog(
+    initialName: String,
+    initialAddress: String,
+    initialMessage: String,
     onDismiss: () -> Unit,
-    onCreate: (name: String, address: String) -> Unit,
+    onCreate: (name: String, address: String, message: String) -> Unit,
 ) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var address by rememberSaveable { mutableStateOf("") }
-    val canStart = name.isNotBlank() || address.isNotBlank()
+    var name by rememberSaveable(initialName, initialAddress, initialMessage) { mutableStateOf(initialName) }
+    var address by rememberSaveable(initialName, initialAddress, initialMessage) { mutableStateOf(initialAddress) }
+    var message by rememberSaveable(initialName, initialAddress, initialMessage) { mutableStateOf(initialMessage) }
+    val canStart = address.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -388,7 +433,7 @@ private fun NewMessageDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Start a preview conversation. Real SMS compose connects when the Telephony engine lands.",
+                    text = "Send a real SMS from your default SIM. Use +91 for Indian mobile numbers, or an alphanumeric sender ID.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -403,18 +448,27 @@ private fun NewMessageDialog(
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it },
-                    label = { Text("Phone number") },
-                    placeholder = { Text("+91 ") },
+                    label = { Text("Phone number or sender ID") },
+                    placeholder = { Text("+91 98765 43210") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = message,
+                    onValueChange = { message = it },
+                    label = { Text("Message (optional)") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onCreate(name, address) },
+                onClick = { onCreate(name, address, message) },
                 enabled = canStart,
             ) {
                 Text("Start chat")

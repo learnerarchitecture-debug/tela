@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/learnerarchitecture-debug/tela/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/learnerarchitecture-debug/tela/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/learnerarchitecture-debug/tela?include_prereleases&sort=semver&display_name=tag&style=for-the-badge&label=release&color=292EA6)](https://github.com/learnerarchitecture-debug/tela/releases)
-[![Status](https://img.shields.io/badge/status-preview%20build-FF9A3D?style=for-the-badge)](https://github.com/learnerarchitecture-debug/tela/releases)
+[![Status](https://img.shields.io/badge/status-alpha%20build-FF9A3D?style=for-the-badge)](https://github.com/learnerarchitecture-debug/tela/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-10948E?style=for-the-badge&logo=android&logoColor=white)](#-build-and-run)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-292EA6?style=for-the-badge&logo=kotlin&logoColor=white)](#-tech-stack)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-10948E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](#-tech-stack)
@@ -23,42 +23,46 @@
 ---
 
 > [!IMPORTANT]
-> **This is a preview build, not a working SMS app yet.** Tela does **not** read, send, receive or delete real SMS/MMS on your SIM. The inbox uses sample Indian conversations. App lock, notification masking and Tela Vault encryption are **not enforced yet**, and the backup written by Clean Slate is plain JSON in app-private storage. The **GitHub Releases updater is implemented** and works with release-signed builds published on this repository. See [Current status](#-current-status) for the exact scope.
+> **This is an alpha build with real SMS.** After you set Tela as your **default SMS app** and allow SMS permissions, Tela reads your real inbox, sends and receives SMS, and permanently deletes SMS/MMS from Android's Telephony store. **MMS is not supported yet** (an incoming MMS only shows a notification), and app lock, Tela Vault encryption and the ML classifier are **not implemented yet**. Clean Slate backups are plain unencrypted JSON in app-private storage. The **GitHub Releases updater is implemented** and can update release-signed builds published on this repository. See [Current status](#-current-status) for the exact scope.
 
 ## ✨ What is Tela?
 
 **Tela** is an India-first, English-language Android SMS/MMS app in the making. It is designed around four ideas:
 
-- **Tela Shield** — explainable, on-device spam and fraud checks with India-specific scam patterns.
-- **Tela Vault** — app lock and encrypted local storage/backups (planned with the security milestone).
-- **Tela Flow** — fast, modern Compose messaging with dual-SIM clarity and OTP handling (Telephony milestone).
+- **Tela Shield** — explainable, on-device spam and fraud checks with India-specific scam patterns, run on real incoming SMS.
+- **Tela Vault** — app lock and encrypted local storage/backups (planned with the security milestone; not built yet).
+- **Tela Flow** — fast, modern Compose SMS messaging with dual-SIM labels, multipart sending and OTP copy handling.
 - **Clean Slate** — permanent deletion with strong confirmation, an optional backup-first step, and no fake undo.
 
-Tela is cellular-first: native SMS/MMS over the phone's own network, no Tela account, no cloud inbox and no ads. Updates come straight from this public GitHub repository through GitHub Releases.
+Tela is cellular-first: native SMS over the phone's own network, no Tela account, no cloud inbox and no ads. Updates come straight from this public GitHub repository through GitHub Releases.
 
 ## 🚦 Current status
 
 | Area | Status | What is true today |
 | --- | :---: | --- |
 | Brand, adaptive launcher icons, splash and 2.6 s launch animation | ✅ Done | Vector logo, PNG mipmaps, monochrome themed icon, animated launch overlay |
-| Compose preview UI | ✅ Preview | Onboarding, inbox with search/filter chips, conversation thread, Tela Shield, Settings, Clean Slate |
+| Default SMS role setup + runtime permissions | ✅ Implemented | `RoleManager.ROLE_SMS` on Android 10+, `ACTION_CHANGE_DEFAULT` on Android 8–9; SMS, contacts, phone-state and notification permissions |
+| Real SMS inbox | ✅ Implemented | Reads `content://sms`, groups threads, contact names when allowed, SIM labels, unread state, search and filters |
+| Real SMS sending | ✅ Implemented | `SmsManager` single/multipart send, dual-SIM selection where available, sent/delivery reports while the app process is alive, failed state |
+| Real SMS receiving + notifications | ✅ Implemented | `SMS_DELIVER` receiver saves incoming SMS to the provider; notifications with hide-preview and OTP lock-screen masking |
 | Tela Shield rule engine | ✅ Done (rules) | Deterministic on-device classifier for the six categories; ML model still planned |
-| Clean Slate | ✅ Preview | Scope choice, type `DELETE`, optional plain-JSON backup, permanent delete, app reset |
+| Clean Slate | ✅ Implemented (SMS/MMS store) | Scope choice, type `DELETE`, optional plain-JSON backup, permanent SMS/MMS deletion from the Telephony provider, app reset |
 | GitHub Releases updater | ✅ Implemented | Check, auto-download, optional SHA-256 verification, Android-confirmed install; see [Updater](#-github-releases-updater) |
 | Release signing + GitHub Actions | ✅ Configured | CI builds/tests every push; tag workflow builds and publishes the signed APK |
-| Real SMS/MMS engine | 🔴 Next milestone | No `SmsManager` sending, no Telephony provider read/write yet |
-| Default SMS role onboarding | 🔴 Next milestone | Tela cannot become the default SMS app yet |
-| Tela Vault encryption and app-lock enforcement | 🔴 Planned | Toggles are preview-only and do not lock the app |
+| MMS sending, download and viewing | 🔴 Planned | `WAP_PUSH_DELIVER` receiver shows an honest "not supported yet" notification; MMS is deleted by Clean Slate |
+| Blocked/trusted sender overrides | ✅ Local only | Stored in Tela's app-private preferences; blocked senders are dropped before saving and hidden from the inbox |
+| Tela Vault encryption and app-lock enforcement | 🔴 Planned | Not built yet; nothing in Settings claims otherwise |
 | On-device ML classifier | 🔴 Planned | Will sit behind the existing `ShieldEngine` API |
-| Open-source license | 🟡 Planned | Public preview repository; GPL-3.0 planned from v1.1 (no `LICENSE` file yet) |
+| Open-source license | 🟡 Planned | Public alpha repository; GPL-3.0 planned from v1.1 (no `LICENSE` file yet) |
 
-**Preview limitations in plain words**
+**Current limitations in plain words**
 
-- The inbox is sample data. Sending a message appends a local demo bubble only.
-- Attachment taps show a note; there is no MMS pipeline yet.
-- Settings toggles are session-only except for the automatic-updates preference.
-- Clean Slate backups are unencrypted JSON inside the app's private storage.
-- Debug builds can check GitHub Releases and inspect release details, but **cannot install** the production-signed APK in place (Android requires matching package id and signing key).
+- **SMS only:** MMS cannot be downloaded, viewed, sent or auto-downloaded on Wi-Fi yet. Attachment taps explain this.
+- **Default SMS app required:** Android only lets the default SMS app read, send and delete real SMS. Until setup is complete, Tela shows a setup card instead of your inbox.
+- **Delivery reports are in-process:** sent/delivery ticks come from Android's SMS reports and are remembered while the app process is alive; after a restart, sent messages show as Sent.
+- **Plain backups:** Clean Slate backups are unencrypted JSON inside the app's private storage; use backup-first only if you accept that.
+- **App lock and Tela Vault encryption are not enforced yet**, and block/trust is local to Tela (other SMS apps will not know about it; unblock by resetting the app for now).
+- **Debug builds** can check GitHub Releases and inspect release details, but **cannot install** the production-signed APK in place (Android requires matching package id and signing key).
 
 ## 🔄 GitHub Releases updater
 
@@ -102,16 +106,19 @@ Full details, security notes and a manual test checklist: **[docs/UPDATES.md](do
 - **Brand system** in `branding/`: vector logos, 1024/512/192 px icon exports, brand sheet, 2.6 s / 20 fps launch animation preview, and five storyboard frames.
 - **Launcher icon**: adaptive foreground/background, monochrome layer for Android 13+ themed icons, legacy PNG mipmaps.
 - **Splash + Compose launch animation**: bubble, tail, threaded `t`, signal dot and wordmark timed to the brand storyboard, handing off to onboarding or the inbox.
-- **First-run onboarding** (3 pages): cellular-first SMS/MMS and dual-SIM, Tela Shield, local-first privacy and source plan.
-- **Inbox**: search, filter chips (All, Unread, OTP, Transactions, Promotions, Spam, Fraud), pinned thread, unread badges, SIM labels, category badges and a new-message sheet.
-- **Conversation screen**: bubbles, delivery ticks, OTP copy action, spam/fraud safety banner with reasons, trust/block actions and composer.
-- **Tela Shield**: on-device summary, category breakdown, flagged threads, explainable signals and reporting guidance (call **1930**, report at **cybercrime.gov.in** or on Chakshu / Sanchar Saathi).
-- **Settings**: app card, theme choice, Shield/notification/MMS/app-lock toggles, **live GitHub updater**, repository links, developer credit and **Clean Slate**.
-- **Clean Slate**: delete all conversations or reset the app, optional backup first, type `DELETE` confirmation, no recycle bin and no undo. A failed backup aborts the deletion.
-- **Sample data**: personal chat, OTP (QuickPay), bank debit (Bharat Bank), delivery code (QuickShip), IRCTC ticket, festive sale (Kalakart), promotional spam (TELEDEAL), and an electricity-bill/KYC fraud attempt.
-- **Tests**: JVM unit tests for the Shield rule engine and updater version/release parsing logic.
+- **First-run onboarding** (3 pages): real cellular SMS and dual-SIM, Tela Shield, local-first privacy and source plan.
+- **SMS setup**: setup card in Inbox and Settings with default-SMS-app request, runtime permission request and app-settings fallback.
+- **Real inbox**: reads `content://sms`, groups messages by thread, shows contact names when allowed, SIM labels, unread badges, category badges, search, filter chips and a new-message dialog.
+- **Conversation screen**: real incoming/outgoing SMS bubbles with date/time, delivery ticks (Sending, Sent, Delivered, Failed), OTP copy action, spam/fraud safety banner with reasons, trust/block actions and composer.
+- **Sending**: real `SmsManager` send with multipart support, dual-SIM subscription selection where available, default SIM fallback and optimistic status updates.
+- **Receiving + notifications**: `SMS_DELIVER` receiver stores incoming SMS in the Telephony provider and posts notifications with hide-preview and OTP lock-screen masking; `WAP_PUSH_DELIVER` shows an honest MMS-not-supported notification.
+- **Intent support**: `sms:`/`smsto:` links, share-to-Tela text, and notification taps open the right conversation; quick replies via `RESPOND_VIA_MESSAGE` are handled too.
+- **Tela Shield**: on-device rule engine classifies real incoming SMS, with category breakdown, flagged threads, plain-English reasons and reporting guidance (call **1930**, report at **cybercrime.gov.in** or on Chakshu / Sanchar Saathi).
+- **Settings**: app card, theme choice, persisted Shield and notification toggles, default-SMS/permission status, **live GitHub updater**, repository links, developer credit and **Clean Slate**.
+- **Clean Slate**: delete all conversations from Android's SMS/MMS store or reset the app, optional plain-JSON backup first, type `DELETE` confirmation, no recycle bin and no undo. A failed backup aborts the deletion.
+- **Tests**: JVM unit tests for Shield rules, updater logic, sender-key normalization, SMS time formatting and multipart delivery state.
 
-## 🛡️ Tela Shield (preview rule engine)
+## 🛡️ Tela Shield (on-device rule engine)
 
 `ShieldEngine.kt` classifies every message on-device into one of six categories:
 
@@ -125,7 +132,7 @@ Signals include:
 - Requests to share an OTP, PIN or CVV.
 - Doorstep delivery codes from registered headers are kept in **Transactions** rather than being flagged as OTP theft.
 
-The preview classifier is deterministic and runs locally; it does not log or upload message text. Real incoming SMS scanning arrives with the Telephony milestone, and a compact on-device ML model for ambiguous messages is planned behind the same API.
+The classifier is deterministic and runs locally on real incoming SMS each time Tela loads or classifies a message; it does not log or upload message text. A compact on-device ML model for ambiguous messages is planned behind the same API.
 
 ## 🇮🇳 India focus
 
@@ -155,7 +162,7 @@ The preview classifier is deterministic and runs locally; it does not log or upl
 
 - **Language:** Kotlin 2.0.21, JDK 17
 - **UI:** Jetpack Compose (BOM `2024.12.01`), Material 3, Compose Animation
-- **Architecture:** single-activity Compose app, `AndroidViewModel` state holder, repository-ready data layer
+- **Architecture:** single-activity Compose app, `AndroidViewModel` state holder, Telephony repository + broadcast receivers/services, GitHub Releases updater
 - **Networking:** `HttpURLConnection` over HTTPS only (no third-party HTTP client needed for the updater)
 - **Build:** AGP 8.7.3, Gradle 8.9, `minSdk 26` (Android 8.0), `compileSdk` / `targetSdk 35`
 - **Package:** `app.tela.sms` (release), `app.tela.sms.debug` (debug)
@@ -176,11 +183,12 @@ Tela/
 │       │   ├── AndroidManifest.xml
 │       │   ├── java/app/tela/sms/
 │       │   │   ├── MainActivity.kt
-│       │   │   ├── data/          # models, demo inbox, ShieldEngine
-│       │   │   ├── ui/            # theme, components, launch, onboarding, inbox, chat, shield, settings
+│       │   │   ├── data/          # models, TelaCategory and ShieldEngine
+│       │   │   ├── telephony/     # TelephonyRepository, receivers, notifications, permissions, delivery tracker
+│       │   │   ├── ui/            # theme, components, launch, onboarding, SMS setup, inbox, chat, shield, settings
 │       │   │   └── updates/       # UpdateManager (GitHub Releases + APK install)
-│       │   └── res/               # drawables, adaptive icons, splash theme, FileProvider paths, strings
-│       └── test/                  # ShieldEngine + UpdateManager unit tests
+│       │   └── res/               # drawables, notification icon, adaptive icons, splash theme, FileProvider paths, strings
+│       └── test/                  # ShieldEngine, UpdateManager and Telephony helper unit tests
 ├── branding/                      # logo, brand sheet, launch GIF, generator
 ├── docs/                          # updater, releasing, architecture, testing, roadmap, release notes
 ├── CHANGELOG.md
@@ -199,7 +207,7 @@ Requirements: **JDK 17**, **Android SDK Platform 35** and **Build-Tools 35.0.0**
 $env:JAVA_HOME = "<path-to-jdk-17>"
 $env:ANDROID_HOME = "<path-to-android-sdk>"
 
-# Unit tests (Shield + updater)
+# Unit tests (Shield + updater + Telephony helpers)
 .\gradlew.bat testDebugUnitTest
 
 # Debug APK -> app\build\outputs\apk\debug\app-debug.apk
@@ -247,33 +255,34 @@ Never commit your keystore or passwords. In GitHub Actions, store them as reposi
 | --- | --- |
 | [docs/UPDATES.md](docs/UPDATES.md) | Updater design, version rules, channels, security properties, manual test plan |
 | [docs/RELEASING.md](docs/RELEASING.md) | Signing key creation, GitHub secrets, tagging, release workflow, verification |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Package layout, state flow, current boundaries and roadmap architecture |
-| [docs/TESTING.md](docs/TESTING.md) | Device checklist for preview UI, Clean Slate and the updater |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones from preview to v1.1 open source |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Package layout, Telephony and SMS state flow, current boundaries and roadmap architecture |
+| [docs/TESTING.md](docs/TESTING.md) | Device checklist for real SMS setup, inbox, sending, Clean Slate and the updater |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones from alpha SMS to v1.1 open source |
 | [CHANGELOG.md](CHANGELOG.md) | Release history and notable changes |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build, coding conventions, pull-request checklist |
-| [SECURITY.md](SECURITY.md) | Reporting vulnerabilities and the preview security model |
+| [SECURITY.md](SECURITY.md) | Reporting vulnerabilities and the current security model |
 
 ## 🗺️ Roadmap
 
-1. **Preview + updater (current)** — brand, launch animation, Compose UI slice, sample inbox, Shield rule engine, Clean Slate preview, GitHub Releases updater, CI/release workflows.
-2. **Telephony engine (next)** — become the default SMS app, read/write via the system Telephony provider, send SMS through `SmsManager`, MMS, dual-SIM selection, delivery reports, real conversation list, notifications with OTP masking.
-3. **Tela Vault** — encrypted local storage and backups, app lock enforcement (biometric/PIN), secure key handling.
+1. **Preview + updater (shipped, v0.1.0-alpha01)** — brand, launch animation, Compose UI slice, sample inbox, Shield rule engine, Clean Slate preview, GitHub Releases updater, CI/release workflows.
+2. **Real SMS core (current, v0.2.0-alpha01)** — default SMS role, runtime permissions, real Telephony provider inbox, `SmsManager` sending with multipart and dual-SIM selection, incoming SMS receiver, notifications with OTP lock-screen masking, intent handling, permanent SMS/MMS deletion, GitHub Releases updater.
+3. **MMS + Tela Vault** — MMS download/view/send and Wi-Fi-only auto-download; encrypted local storage and backups, app lock enforcement (biometric/PIN), secure key handling.
 4. **Tela Flow** — optional automation rules and quick actions.
 5. **On-device ML** — compact classifier for ambiguous messages behind `ShieldEngine`, with explainable reasons preserved.
 6. **v1.0** — private pre-release. **v1.1** — open source under GPL-3.0 (license file to be added after confirmation).
 
 ## 🔐 Security and privacy (today)
 
+- Real SMS is read from and written to Android's Telephony provider on the device; Tela has no server and no cloud sync.
 - The updater talks only to `api.github.com` and GitHub release asset URLs over HTTPS; cleartext traffic is disabled in the manifest.
 - Downloaded APKs stay in app-private storage and are shared only through a narrow `FileProvider` path (`files/updates/`).
 - The updater does not upload message content or device identifiers; GitHub receives standard HTTP request metadata.
-- The preview has **no analytics, ads or cloud sync**.
-- **Not yet true:** app lock, encrypted storage, encrypted backups, OTP lock-screen masking, real SMS handling. Do not treat this preview as a secure messenger yet.
+- Tela has **no analytics, ads or cloud sync**. OTP lock-screen masking and hide-preview notifications are implemented for SMS notifications.
+- **Not yet true:** MMS download/viewing/sending, app lock, Tela Vault encrypted storage, encrypted backups, ML classification. Clean Slate backups are plain unencrypted JSON in app-private storage, and blocked/trusted sender lists are local app-private preferences. Do not treat this alpha as a hardened secure messenger yet.
 
 ## 📄 License
 
-**No license file has been added yet.** The repository is publicly visible as a preview, but no open-source license is granted until **GPL-3.0** is adopted for **v1.1**. Until then, all rights are reserved. Tela v1.0 remains a pre-release.
+**No license file has been added yet.** The repository is publicly visible as an alpha pre-release, but no open-source license is granted until **GPL-3.0** is adopted for **v1.1**. Until then, all rights are reserved. Tela v1.0 remains a pre-release.
 
 ## 🙏 Credits
 

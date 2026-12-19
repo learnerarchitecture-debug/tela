@@ -15,16 +15,25 @@ import app.tela.sms.data.CleanSlateResult
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
-import app.tela.sms.data.DemoData
 import app.tela.sms.data.Message
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.TelaTab
 import app.tela.sms.data.ThemeMode
 import app.tela.sms.data.dominantCategory
+import app.tela.sms.telephony.NotificationHelper
+import app.tela.sms.telephony.SenderOverrides
+import app.tela.sms.telephony.TelaIntentRequest
+import app.tela.sms.telephony.TelaIntentRouter
+import app.tela.sms.telephony.TelaPrefs
+import app.tela.sms.telephony.TelephonyEvents
+import app.tela.sms.telephony.TelephonyFormatting
+import app.tela.sms.telephony.TelephonyPermissions
+import app.tela.sms.telephony.TelephonyRepository
 import app.tela.sms.updates.UpdateManager
 import app.tela.sms.updates.UpdateRelease
 import app.tela.sms.updates.UpdateState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -36,23 +45,28 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Prefill payload when another app shares text with Tela. */
+data class ComposeRequest(
+    val name: String = "",
+    val address: String = "",
+    val body: String = "",
+)
+
 /**
- * Session state for the preview build.
+ * App state backed by Android's real Telephony provider.
  *
- * In the next milestone this holder will delegate SMS/MMS persistence to the system
- * Telephony provider through repositories, and store settings/preferences in
- * encrypted local storage. For now it demonstrates the full UI flow with sample data.
+ * SMS is read, sent, marked read, blocked and deleted through the system provider;
+ * settings and GitHub Releases updater state live alongside it. Tela Vault
+ * encryption and app lock are still planned and are not claimed here.
  */
 class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val prefs = application.getSharedPreferences("tela_prefs", Context.MODE_PRIVATE)
+    private val prefs = application.getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
 
-    var hasOnboarded by mutableStateOf(prefs.getBoolean(KEY_ONBOARDED, false))
+    var hasOnboarded by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_ONBOARDED, false))
         private set
 
-    val conversations = mutableStateListOf<Conversation>().apply {
-        addAll(DemoData.buildDemoConversations())
-    }
+    val conversations = mutableStateListOf<Conversation>()
 
     var activeConversationId by mutableStateOf<String?>(null)
         private set
@@ -60,20 +74,48 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var selectedTab by mutableStateOf(TelaTab.MESSAGES)
     var themeMode by mutableStateOf(ThemeMode.SYSTEM)
 
-    // Settings shown in the preview UI. Persistence and real enforcement arrive with
-    // the security milestone; defaults mirror the product plan.
-    var shieldEnabled by mutableStateOf(true)
-    var appLockEnabled by mutableStateOf(false)
-    var hideOtpOnLockScreen by mutableStateOf(true)
-    var autoDownloadMmsOnWifiOnly by mutableStateOf(true)
-    var hideNotificationContent by mutableStateOf(true)
+    var shieldEnabled by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_SHIELD_ENABLED, true))
+        private set
+    var hideOtpOnLockScreen by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_HIDE_OTP_LOCK, true))
+        private set
+    var hideNotificationContent by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_HIDE_PREVIEW, true))
+        private set
+
+    /** Real default-SMS-role and permission state for the setup UI. */
+    var isDefaultSmsApp by mutableStateOf(false)
+        private set
+    var hasSmsPermissions by mutableStateOf(false)
+        private set
+    val smsReady: Boolean get() = isDefaultSmsApp && hasSmsPermissions
+
+    var isLoadingInbox by mutableStateOf(false)
+        private set
+
+    /** One-shot snackbar message for errors or confirmations. */
+    var actionNotice by mutableStateOf<String?>(null)
+        private set
+
+    /** Draft text handed to the next opened conversation (sms: links, notifications). */
+    var pendingDraft by mutableStateOf<String?>(null)
+        private set
+
+    /** Requests the inbox New message dialog to open prefilled (share text without a number). */
+    var composeRequest by mutableStateOf<ComposeRequest?>(null)
+        private set
+
+    var blockedSenderCount by mutableStateOf(SenderOverrides.blockedCount(application))
+        private set
+    var trustedSenderCount by mutableStateOf(SenderOverrides.trustedCount(application))
+        private set
 
     /** File name of the most recent Clean Slate backup saved in this session. */
     var lastBackupLabel by mutableStateOf<String?>(null)
         private set
 
     /** Whether Tela checks GitHub and downloads newer releases automatically on launch. */
-    var autoDownloadUpdates by mutableStateOf(prefs.getBoolean(KEY_AUTO_DOWNLOAD_UPDATES, true))
+    var autoDownloadUpdates by mutableStateOf(
+        prefs.getBoolean(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, true),
+    )
         private set
 
     /** Current state of the GitHub Releases updater shown in Settings. */
@@ -81,168 +123,470 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     private var updateJob: Job? = null
+    private var refreshJob: Job? = null
+    private var refreshGeneration = 0
     private var autoUpdateCheckStarted = false
     private var nextMessageId = 1L
     private var nextConversationId = 1L
+    private var pendingOpenThreadId: Long? = null
+
+    init {
+        refreshTelephonyStatus(triggerReload = false)
+        if (smsReady) refreshInbox()
+        viewModelScope.launch {
+            TelephonyEvents.changes.collect { refreshInbox() }
+        }
+        viewModelScope.launch {
+            TelaIntentRouter.requests.collect { request ->
+                if (request != null && hasOnboarded) {
+                    handleIntentRequest(request)
+                    TelaIntentRouter.clear(request)
+                }
+            }
+        }
+    }
 
     fun completeOnboarding() {
-        prefs.edit().putBoolean(KEY_ONBOARDED, true).apply()
+        prefs.edit().putBoolean(TelaPrefs.KEY_ONBOARDED, true).apply()
         hasOnboarded = true
         selectedTab = TelaTab.MESSAGES
+        consumePendingIntent()
+    }
+
+    /** Called whenever the activity resumes, so role/permission changes are picked up. */
+    fun onAppResume() {
+        val app = getApplication<Application>()
+        NotificationHelper.ensureChannels(app)
+        refreshTelephonyStatus(triggerReload = false)
+        refreshInbox()
+    }
+
+    fun refreshTelephonyStatus(triggerReload: Boolean = true) {
+        val app = getApplication<Application>()
+        val wasReady = smsReady
+        val hadPermissions = hasSmsPermissions
+        isDefaultSmsApp = TelephonyPermissions.isDefaultSmsApp(app)
+        hasSmsPermissions = TelephonyPermissions.hasCoreSmsPermissions(app)
+        if (!hadPermissions && hasSmsPermissions) TelephonyRepository.clearCaches()
+        if (triggerReload && (smsReady != wasReady || hasSmsPermissions != hadPermissions)) {
+            refreshInbox()
+        }
+    }
+
+    fun showNotice(message: String) {
+        actionNotice = message
+    }
+
+    fun clearActionNotice() {
+        actionNotice = null
+    }
+
+    fun consumePendingDraft() {
+        pendingDraft = null
+    }
+
+    fun consumeComposeRequest() {
+        composeRequest = null
+    }
+
+    fun updateShieldEnabled(enabled: Boolean) {
+        if (shieldEnabled == enabled) return
+        shieldEnabled = enabled
+        prefs.edit().putBoolean(TelaPrefs.KEY_SHIELD_ENABLED, enabled).apply()
+        refreshInbox()
+    }
+
+    fun updateHideOtpOnLockScreen(enabled: Boolean) {
+        hideOtpOnLockScreen = enabled
+        prefs.edit().putBoolean(TelaPrefs.KEY_HIDE_OTP_LOCK, enabled).apply()
+    }
+
+    fun updateHideNotificationContent(enabled: Boolean) {
+        hideNotificationContent = enabled
+        prefs.edit().putBoolean(TelaPrefs.KEY_HIDE_PREVIEW, enabled).apply()
+    }
+
+    /** Reloads real SMS from the Telephony provider on a background thread. */
+    fun refreshInbox() {
+        val app = getApplication<Application>()
+        val shield = shieldEnabled
+        val generation = ++refreshGeneration
+        refreshJob?.cancel()
+        if (!smsReady) {
+            refreshJob = null
+            applyLoadedConversations(emptyList())
+            isLoadingInbox = false
+            return
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            isLoadingInbox = true
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    TelephonyRepository.loadConversations(app, shield)
+                }
+                if (generation == refreshGeneration) {
+                    applyLoadedConversations(loaded)
+                    isLoadingInbox = false
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == refreshGeneration) {
+                    isLoadingInbox = false
+                    actionNotice = "Could not read SMS: ${error.message ?: "permission or system error"}"
+                }
+            }
+        }
+        refreshJob = job
+        job.start()
+    }
+
+    private fun applyLoadedConversations(loaded: List<Conversation>) {
+        val loadedKeys = loaded.map { SenderOverrides.normalizeKey(it.address) }.toSet()
+        val drafts = conversations.filter { conversation ->
+            conversation.threadId == null &&
+                SenderOverrides.normalizeKey(conversation.address) !in loadedKeys
+        }
+        val merged = drafts + loaded
+
+        val activeBefore = conversations.firstOrNull { it.id == activeConversationId }
+        conversations.clear()
+        conversations.addAll(merged)
+
+        if (activeBefore != null) {
+            val activeKey = SenderOverrides.normalizeKey(activeBefore.address)
+            val mapped = if (activeBefore.threadId != null) {
+                merged.firstOrNull { it.threadId == activeBefore.threadId }
+            } else {
+                merged.firstOrNull { SenderOverrides.normalizeKey(it.address) == activeKey }
+            }
+            activeConversationId = mapped?.id
+            if (mapped != null && mapped.threadId != null &&
+                (mapped.unreadCount > 0 || mapped.messages.any { it.isUnread })
+            ) {
+                markReadInternal(mapped.id, updateProvider = true)
+            }
+        }
+
+        val pendingThread = pendingOpenThreadId
+        if (pendingThread != null) {
+            val target = merged.firstOrNull { it.threadId == pendingThread }
+            if (target != null) {
+                pendingOpenThreadId = null
+                selectedTab = TelaTab.MESSAGES
+                openConversation(target.id)
+            }
+        }
     }
 
     fun activeConversation(): Conversation? =
         conversations.firstOrNull { it.id == activeConversationId }
 
     fun openConversation(id: String) {
+        if (conversations.none { it.id == id }) return
         activeConversationId = id
-        markRead(id)
+        markReadInternal(id, updateProvider = true)
     }
 
     fun closeConversation() {
         activeConversationId = null
     }
 
-    private fun markRead(id: String) {
+    private fun markReadInternal(id: String, updateProvider: Boolean) {
         val index = conversations.indexOfFirst { it.id == id }
         if (index < 0) return
         val current = conversations[index]
-        if (current.unreadCount == 0 && current.messages.none { it.isUnread }) return
-        conversations[index] = current.copy(
-            unreadCount = 0,
-            messages = current.messages.map { it.copy(isUnread = false) },
-        )
+        val hadUnread = current.unreadCount > 0 || current.messages.any { it.isUnread }
+        if (hadUnread) {
+            conversations[index] = current.copy(
+                unreadCount = 0,
+                messages = current.messages.map { message ->
+                    if (!message.isOutgoing && message.isUnread) message.copy(isUnread = false) else message
+                },
+            )
+        }
+        val threadId = current.threadId ?: return
+        val app = getApplication<Application>()
+        NotificationHelper.cancel(app, threadId)
+        if (updateProvider && hadUnread) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { TelephonyRepository.markThreadRead(app, threadId) }
+            }
+        }
     }
 
-    fun sendMessage(text: String) {
-        val id = activeConversationId ?: return
+    /**
+     * Sends a real SMS through SmsManager. Returns false when the draft should stay
+     * in the composer (setup missing or blank); true once the message is queued.
+     */
+    fun sendMessage(text: String): Boolean {
+        val id = activeConversationId ?: return false
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) return false
+        val app = getApplication<Application>()
+        if (!smsReady) {
+            actionNotice = when {
+                !isDefaultSmsApp && !hasSmsPermissions ->
+                    "Set Tela as your default SMS app and allow SMS permissions first."
+                !isDefaultSmsApp -> "Set Tela as your default SMS app first."
+                else -> "Allow SMS permissions to send messages."
+            }
+            return false
+        }
         val index = conversations.indexOfFirst { it.id == id }
-        if (index < 0) return
+        if (index < 0) return false
         val current = conversations[index]
-        val outgoing = Message(
-            id = "local-${nextMessageId++}",
+        if (current.address.isBlank()) {
+            actionNotice = "Add a phone number before sending."
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val optimisticId = "pending-${nextMessageId++}"
+        val optimistic = Message(
+            id = optimisticId,
             body = trimmed,
-            timeLabel = "Just now",
+            timeLabel = TelephonyFormatting.formatMessageTime(now),
             isOutgoing = true,
             category = TelaCategory.PERSONAL,
-            status = DeliveryState.SENT,
+            status = DeliveryState.SENDING,
+            timestamp = now,
+            threadId = current.threadId,
         )
-        conversations[index] = current.copy(messages = current.messages + outgoing)
+        conversations[index] = current.copy(messages = current.messages + optimistic)
+
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    TelephonyRepository.sendSms(
+                        context = app,
+                        address = current.address,
+                        body = trimmed,
+                        existingThreadId = current.threadId,
+                        requestedSubscriptionId = current.subscriptionId,
+                    )
+                }
+            }
+            outcome.onSuccess {
+                TelephonyEvents.notifyChanged()
+            }.onFailure { error ->
+                val failedIndex = conversations.indexOfFirst { conversation ->
+                    conversation.messages.any { it.id == optimisticId }
+                }
+                if (failedIndex >= 0) {
+                    val conversation = conversations[failedIndex]
+                    conversations[failedIndex] = conversation.copy(
+                        messages = conversation.messages.map { message ->
+                            if (message.id == optimisticId) message.copy(status = DeliveryState.FAILED) else message
+                        },
+                    )
+                }
+                actionNotice = error.message ?: "Could not send this SMS."
+            }
+        }
+        return true
     }
 
-    fun startConversation(name: String, address: String): String {
-        val safeName = name.trim().ifEmpty { address.trim() }
-        val safeAddress = address.trim().ifEmpty { "+91 00000 00000" }
-        val id = "new-${nextConversationId++}"
-        val conversation = DemoData.newPreviewConversation(safeName, safeAddress, id)
+    fun startConversation(name: String, address: String, draftBody: String? = null): String {
+        val app = getApplication<Application>()
+        val cleanAddress = address.trim()
+        if (cleanAddress.isEmpty()) {
+            actionNotice = "Enter a phone number or sender ID."
+            return ""
+        }
+        val key = SenderOverrides.normalizeKey(cleanAddress)
+        val existing = conversations.firstOrNull { SenderOverrides.normalizeKey(it.address) == key }
+        if (existing != null) {
+            selectedTab = TelaTab.MESSAGES
+            if (!draftBody.isNullOrBlank()) pendingDraft = draftBody
+            openConversation(existing.id)
+            return existing.id
+        }
+        val safeName = name.trim().ifEmpty { cleanAddress }
+        val subscriptionId = TelephonyPermissions.defaultSmsSubscriptionId(app)
+        val id = "draft-${nextConversationId++}"
+        val conversation = Conversation(
+            id = id,
+            name = safeName,
+            address = cleanAddress,
+            avatarColorIndex = Math.floorMod(key.hashCode(), 6),
+            category = TelaCategory.PERSONAL,
+            messages = emptyList(),
+            unreadCount = 0,
+            isPinned = false,
+            simLabel = TelephonyRepository.defaultSimLabel(app),
+            threadId = null,
+            subscriptionId = subscriptionId,
+        )
         conversations.add(0, conversation)
         selectedTab = TelaTab.MESSAGES
+        if (!draftBody.isNullOrBlank()) pendingDraft = draftBody
         openConversation(id)
         return id
     }
 
-    /** User override: trust a flagged sender and restore the thread to Personal. */
+    /** User override: trust a sender and permanently show their messages as Personal. */
     fun trustSender(id: String) {
+        val app = getApplication<Application>()
         val index = conversations.indexOfFirst { it.id == id }
         if (index < 0) return
         val current = conversations[index]
-        val cleaned = current.messages.map {
-            if (!it.isOutgoing && it.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
-                it.copy(category = TelaCategory.PERSONAL, flagReason = null)
-            } else {
-                it
-            }
+        if (current.address.isNotBlank()) {
+            SenderOverrides.trust(app, current.address)
+            trustedSenderCount = SenderOverrides.trustedCount(app)
+            blockedSenderCount = SenderOverrides.blockedCount(app)
         }
-        conversations[index] = current.copy(
-            category = if (cleaned.any { it.category == TelaCategory.PERSONAL } || cleaned.isEmpty()) {
-                TelaCategory.PERSONAL
-            } else {
-                dominantCategory(cleaned)
-            },
-            messages = cleaned,
-            categoryReason = null,
-        )
-    }
-
-    fun blockSender(id: String) {
-        conversations.removeAll { it.id == id }
-        if (activeConversationId == id) activeConversationId = null
-    }
-
-    /** Clean Slate — removes every conversation in the preview inbox. */
-    fun deleteAllConversations() {
-        conversations.clear()
-        activeConversationId = null
+        if (current.threadId == null) {
+            val cleaned = current.messages.map { message ->
+                if (!message.isOutgoing && message.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
+                    message.copy(category = TelaCategory.PERSONAL, flagReason = null)
+                } else {
+                    message
+                }
+            }
+            conversations[index] = current.copy(
+                category = if (cleaned.any { it.category == TelaCategory.PERSONAL } || cleaned.isEmpty()) {
+                    TelaCategory.PERSONAL
+                } else {
+                    dominantCategory(cleaned)
+                },
+                messages = cleaned,
+                categoryReason = null,
+            )
+        } else {
+            refreshInbox()
+        }
     }
 
     /**
-     * Clean Slate with an optional backup-first step.
-     *
-     * The preview backup is a plain JSON snapshot in app-private storage
-     * (filesDir/backups); v1.1 swaps this for an encrypted Tela Vault archive.
-     * If a requested backup fails, nothing is deleted.
+     * Blocks this sender locally in Tela and permanently deletes the thread's SMS
+     * from the Telephony provider. New incoming SMS from the sender are discarded.
      */
-    fun cleanSlate(scope: CleanSlateScope, backupFirst: Boolean): CleanSlateResult {
-        val conversationCount = conversations.size
-        val messageCount = totalMessages()
-        var backupFile: File? = null
+    fun blockSender(id: String) {
+        val app = getApplication<Application>()
+        val index = conversations.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val conversation = conversations[index]
+        if (conversation.address.isNotBlank()) {
+            SenderOverrides.block(app, conversation.address)
+            blockedSenderCount = SenderOverrides.blockedCount(app)
+            trustedSenderCount = SenderOverrides.trustedCount(app)
+        }
+        val threadId = conversation.threadId
+        conversations.removeAt(index)
+        if (activeConversationId == id) activeConversationId = null
+        if (threadId != null) {
+            NotificationHelper.cancel(app, threadId)
+            viewModelScope.launch {
+                val error = withContext(Dispatchers.IO) {
+                    runCatching { TelephonyRepository.deleteThread(app, threadId) }.exceptionOrNull()
+                }
+                if (error != null) {
+                    actionNotice = "Could not delete this conversation: ${error.message ?: "system error"}"
+                } else {
+                    TelephonyEvents.notifyChanged()
+                }
+            }
+        }
+    }
 
-        if (backupFirst) {
-            val backup = runCatching { writeBackupSnapshot() }
-            backupFile = backup.getOrNull()
-            if (backupFile == null) {
-                return CleanSlateResult(
+    /**
+     * Clean Slate: permanently deletes all SMS/MMS from Android's Telephony store,
+     * optionally saving a plain JSON backup snapshot first. If the backup fails,
+     * nothing is deleted. Callback runs on the main thread.
+     */
+    fun cleanSlate(
+        scope: CleanSlateScope,
+        backupFirst: Boolean,
+        onResult: (CleanSlateResult) -> Unit,
+    ) {
+        val app = getApplication<Application>()
+        if (!smsReady) {
+            onResult(
+                CleanSlateResult(
                     success = false,
                     backupSaved = false,
                     backupFileName = null,
                     conversationsDeleted = 0,
                     messagesDeleted = 0,
-                    error = "Could not save the backup, so nothing was deleted.",
+                    error = "Set Tela as your default SMS app and allow SMS permissions before deleting messages.",
+                ),
+            )
+            return
+        }
+        val snapshot = conversations.toList()
+        val conversationCount = snapshot.count { it.threadId != null }
+        val messageCount = snapshot.filter { it.threadId != null }.sumOf { it.messages.size }
+
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                var backupFile: File? = null
+                if (backupFirst) {
+                    val backup = runCatching { writeBackupSnapshot(snapshot) }
+                    backupFile = backup.getOrNull()
+                    if (backupFile == null) {
+                        return@withContext CleanSlateResult(
+                            success = false,
+                            backupSaved = false,
+                            backupFileName = null,
+                            conversationsDeleted = 0,
+                            messagesDeleted = 0,
+                            error = "Could not save the backup, so nothing was deleted.",
+                        )
+                    }
+                }
+                val deleted = runCatching { TelephonyRepository.deleteAllMessages(app) }
+                if (deleted.isFailure) {
+                    return@withContext CleanSlateResult(
+                        success = false,
+                        backupSaved = backupFile != null,
+                        backupFileName = backupFile?.name,
+                        conversationsDeleted = 0,
+                        messagesDeleted = 0,
+                        error = deleted.exceptionOrNull()?.message ?: "Android did not allow deleting messages.",
+                    )
+                }
+                CleanSlateResult(
+                    success = true,
+                    backupSaved = backupFile != null,
+                    backupFileName = backupFile?.name,
+                    conversationsDeleted = conversationCount,
+                    messagesDeleted = messageCount,
                 )
             }
-            lastBackupLabel = backupFile.name
-        }
-
-        conversations.clear()
-        activeConversationId = null
-
-        when (scope) {
-            CleanSlateScope.ALL_CONVERSATIONS -> {
-                selectedTab = TelaTab.SETTINGS
+            if (outcome.backupSaved) lastBackupLabel = outcome.backupFileName
+            if (outcome.success) {
+                conversations.clear()
+                activeConversationId = null
+                NotificationHelper.cancelAll(app)
+                when (scope) {
+                    CleanSlateScope.ALL_CONVERSATIONS -> selectedTab = TelaTab.SETTINGS
+                    CleanSlateScope.RESET_APP -> {
+                        resetSettingsToDefaults()
+                        SenderOverrides.clear(app)
+                        blockedSenderCount = 0
+                        trustedSenderCount = 0
+                        prefs.edit().clear().apply()
+                        hasOnboarded = false
+                        selectedTab = TelaTab.MESSAGES
+                    }
+                }
             }
-
-            CleanSlateScope.RESET_APP -> {
-                resetSettingsToDefaults()
-                prefs.edit().clear().apply()
-                hasOnboarded = false
-                selectedTab = TelaTab.MESSAGES
-            }
+            onResult(outcome)
         }
-
-        return CleanSlateResult(
-            success = true,
-            backupSaved = backupFile != null,
-            backupFileName = backupFile?.name,
-            conversationsDeleted = conversationCount,
-            messagesDeleted = messageCount,
-        )
     }
 
     private fun resetSettingsToDefaults() {
         themeMode = ThemeMode.SYSTEM
         shieldEnabled = true
-        appLockEnabled = false
         hideOtpOnLockScreen = true
-        autoDownloadMmsOnWifiOnly = true
         hideNotificationContent = true
         autoDownloadUpdates = true
         updateJob?.cancel()
         updateState = UpdateState.Idle
+        autoUpdateCheckStarted = false
     }
 
-    private fun writeBackupSnapshot(): File {
+    private fun writeBackupSnapshot(snapshot: List<Conversation>): File {
         val app = getApplication<Application>()
         val dir = File(app.filesDir, "backups").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -250,17 +594,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
         val root = JSONObject()
         root.put("app", "Tela")
-        root.put("format", "preview-plain-json")
-        root.put("note", "Preview backup. v1.1 will encrypt backups with Tela Vault.")
+        root.put("format", "plain-json")
+        root.put("note", "Plain JSON backup in app-private storage. Encryption is planned with Tela Vault.")
         root.put("createdAtEpochMs", System.currentTimeMillis())
         val threads = JSONArray()
-        conversations.forEach { conversation ->
+        snapshot.forEach { conversation ->
             val thread = JSONObject()
             thread.put("id", conversation.id)
             thread.put("name", conversation.name)
             thread.put("address", conversation.address)
             thread.put("category", conversation.category.name)
             thread.put("simLabel", conversation.simLabel)
+            thread.put("threadId", conversation.threadId ?: JSONObject.NULL)
             val messages = JSONArray()
             conversation.messages.forEach { message ->
                 val item = JSONObject()
@@ -270,6 +615,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 item.put("isOutgoing", message.isOutgoing)
                 item.put("category", message.category.name)
                 item.put("status", message.status.name)
+                if (message.timestamp > 0L) item.put("timestamp", message.timestamp)
                 if (message.flagReason != null) item.put("flagReason", message.flagReason)
                 messages.put(item)
             }
@@ -277,14 +623,70 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             threads.put(thread)
         }
         root.put("conversations", threads)
-
-        file.writeText(root.toString(2))
+        try {
+            file.writeText(root.toString(2))
+        } catch (error: Exception) {
+            runCatching { file.delete() }
+            throw error
+        }
         return file
     }
 
+    private fun handleIntentRequest(request: TelaIntentRequest) {
+        selectedTab = TelaTab.MESSAGES
+        val threadId = request.threadId
+        if (threadId != null) {
+            val conversation = conversations.firstOrNull { it.threadId == threadId }
+            if (conversation != null) {
+                openConversation(conversation.id)
+            } else {
+                pendingOpenThreadId = threadId
+                refreshInbox()
+            }
+            return
+        }
+        val address = request.address
+        if (!address.isNullOrBlank()) {
+            val key = SenderOverrides.normalizeKey(address)
+            val existing = conversations.firstOrNull { SenderOverrides.normalizeKey(it.address) == key }
+            if (existing != null) {
+                if (!request.body.isNullOrBlank()) pendingDraft = request.body
+                openConversation(existing.id)
+            } else {
+                startConversation(name = "", address = address, draftBody = request.body)
+            }
+            return
+        }
+        if (!request.body.isNullOrBlank()) {
+            composeRequest = ComposeRequest(body = request.body)
+        }
+    }
+
+    private fun consumePendingIntent() {
+        if (!hasOnboarded) return
+        val request = TelaIntentRouter.requests.value ?: return
+        handleIntentRequest(request)
+        TelaIntentRouter.clear(request)
+    }
+
+    fun storedConversationCount(): Int = conversations.count { it.threadId != null }
+
+    fun storedMessageCount(): Int =
+        conversations.filter { it.threadId != null }.sumOf { it.messages.size }
+
+    fun totalMessages(): Int = conversations.sumOf { it.messages.size }
+
+    fun flaggedConversations(): List<Conversation> =
+        conversations.filter { it.category == TelaCategory.SPAM || it.category == TelaCategory.FRAUD }
+
+    fun categoryCounts(): Map<TelaCategory, Int> =
+        TelaCategory.entries.associateWith { category -> conversations.count { it.category == category } }
+
+    // ---- GitHub Releases updater ----
+
     fun updateAutoDownloadSetting(enabled: Boolean) {
         autoDownloadUpdates = enabled
-        prefs.edit().putBoolean(KEY_AUTO_DOWNLOAD_UPDATES, enabled).apply()
+        prefs.edit().putBoolean(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, enabled).apply()
     }
 
     /**
@@ -438,23 +840,5 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         } catch (error: Exception) {
             updateState = UpdateState.Failed(error.message ?: "The update could not be downloaded.")
         }
-    }
-
-    fun reloadSampleInbox() {
-        conversations.clear()
-        conversations.addAll(DemoData.buildDemoConversations())
-    }
-
-    fun totalMessages(): Int = conversations.sumOf { it.messages.size }
-
-    fun flaggedConversations(): List<Conversation> =
-        conversations.filter { it.category == TelaCategory.SPAM || it.category == TelaCategory.FRAUD }
-
-    fun categoryCounts(): Map<TelaCategory, Int> =
-        TelaCategory.entries.associateWith { category -> conversations.count { it.category == category } }
-
-    companion object {
-        private const val KEY_ONBOARDED = "onboarded_v1"
-        private const val KEY_AUTO_DOWNLOAD_UPDATES = "auto_download_updates"
     }
 }

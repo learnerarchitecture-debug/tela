@@ -1,0 +1,488 @@
+package app.tela.sms.telephony
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.ContactsContract
+import android.provider.Telephony
+import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
+import app.tela.sms.data.Conversation
+import app.tela.sms.data.DeliveryState
+import app.tela.sms.data.Message
+import app.tela.sms.data.ShieldEngine
+import app.tela.sms.data.TelaCategory
+import app.tela.sms.data.dominantCategory
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+data class SendReceipt(
+    val rowId: Long,
+    val threadId: Long,
+    val subscriptionId: Int,
+)
+
+data class SimInfo(
+    val subscriptionId: Int,
+    val label: String,
+    val slotIndex: Int,
+)
+
+/**
+ * Reads and writes real SMS through Android's Telephony provider and sends
+ * messages with SmsManager. No message body leaves the phone.
+ */
+object TelephonyRepository {
+
+    private const val TYPE_INBOX = 1
+    private const val TYPE_SENT = 2
+    private const val TYPE_DRAFT = 3
+    private const val TYPE_OUTBOX = 4
+    private const val TYPE_FAILED = 5
+    private const val TYPE_QUEUED = 6
+    private const val STATUS_COMPLETE = 0
+    private const val STATUS_PENDING = 64
+    private const val STATUS_FAILED = 128
+    private const val COLUMN_ID = "_id"
+    private const val COLUMN_THREAD_ID = "thread_id"
+    private const val COLUMN_ADDRESS = "address"
+    private const val COLUMN_BODY = "body"
+    private const val COLUMN_DATE = "date"
+    private const val COLUMN_DATE_SENT = "date_sent"
+    private const val COLUMN_READ = "read"
+    private const val COLUMN_SEEN = "seen"
+    private const val COLUMN_TYPE = "type"
+    private const val COLUMN_STATUS = "status"
+    private const val COLUMN_SUB_ID = "sub_id"
+
+    private val SMS_PROJECTION = arrayOf(
+        COLUMN_ID,
+        COLUMN_THREAD_ID,
+        COLUMN_ADDRESS,
+        COLUMN_BODY,
+        COLUMN_DATE,
+        COLUMN_READ,
+        COLUMN_TYPE,
+        COLUMN_STATUS,
+        COLUMN_SUB_ID,
+    )
+
+    private data class SmsRow(
+        val id: Long,
+        val threadId: Long,
+        val address: String,
+        val body: String,
+        val date: Long,
+        val read: Boolean,
+        val type: Int,
+        val subId: Int,
+    )
+
+    private data class CachedContact(val name: String?, val savedAt: Long)
+
+    @Volatile
+    private var simCache: Pair<Long, List<SimInfo>>? = null
+    private val contactCache = ConcurrentHashMap<String, CachedContact>()
+    private val requestCodes = AtomicInteger(2000)
+    private const val CONTACT_CACHE_TTL_MS = 60_000L
+    private const val SIM_CACHE_TTL_MS = 60_000L
+
+    fun clearCaches() {
+        contactCache.clear()
+        simCache = null
+    }
+
+    /**
+     * Reads SMS from the system Telephony provider, groups rows into threads and
+     * classifies each incoming message with Tela Shield on this device.
+     */
+    fun loadConversations(context: Context, shieldEnabled: Boolean): List<Conversation> {
+        val resolver = context.applicationContext.contentResolver
+        val cursor = resolver.query(
+            Telephony.Sms.CONTENT_URI,
+            SMS_PROJECTION,
+            null,
+            null,
+            "$COLUMN_DATE ASC",
+        ) ?: return emptyList()
+
+        val rows = mutableListOf<SmsRow>()
+        cursor.use { c ->
+            val idIndex = c.getColumnIndexOrThrow(COLUMN_ID)
+            val threadIndex = c.getColumnIndexOrThrow(COLUMN_THREAD_ID)
+            val addressIndex = c.getColumnIndexOrThrow(COLUMN_ADDRESS)
+            val bodyIndex = c.getColumnIndexOrThrow(COLUMN_BODY)
+            val dateIndex = c.getColumnIndexOrThrow(COLUMN_DATE)
+            val readIndex = c.getColumnIndexOrThrow(COLUMN_READ)
+            val typeIndex = c.getColumnIndexOrThrow(COLUMN_TYPE)
+            val subIndex = c.getColumnIndex(COLUMN_SUB_ID)
+
+            while (c.moveToNext()) {
+                val type = c.getInt(typeIndex)
+                if (type == TYPE_DRAFT) continue
+                val body = c.getString(bodyIndex).orEmpty()
+                if (body.isBlank()) continue
+                val rowId = c.getLong(idIndex)
+                val threadId = if (c.isNull(threadIndex)) rowId else c.getLong(threadIndex)
+                val address = c.getString(addressIndex)?.trim().orEmpty()
+                val date = c.getLong(dateIndex)
+                val read = c.getInt(readIndex) != 0
+                val subId = if (subIndex >= 0 && !c.isNull(subIndex)) c.getInt(subIndex) else -1
+                rows.add(SmsRow(rowId, threadId, address, body, date, read, type, subId))
+            }
+        }
+        if (rows.isEmpty()) return emptyList()
+
+        val grouped = LinkedHashMap<Long, MutableList<SmsRow>>()
+        rows.forEach { row -> grouped.getOrPut(row.threadId) { mutableListOf() }.add(row) }
+        val sims = activeSims(context)
+        val now = System.currentTimeMillis()
+
+        val conversations = grouped.mapNotNull { (threadId, threadRows) ->
+            val address = threadRows.lastOrNull { it.address.isNotBlank() }?.address.orEmpty()
+            val key = SenderOverrides.normalizeKey(address)
+            if (key.isNotEmpty() && SenderOverrides.isBlocked(context, address)) {
+                return@mapNotNull null
+            }
+            val contactName = if (address.isNotBlank()) lookupContactName(context, address) else null
+            val trusted = key.isNotEmpty() && SenderOverrides.isTrusted(context, address)
+            val isContact = contactName != null
+            val messages = threadRows.map { row ->
+                toMessage(
+                    row = row,
+                    fallbackAddress = address,
+                    shieldEnabled = shieldEnabled,
+                    isContact = isContact,
+                    trusted = trusted,
+                    now = now,
+                )
+            }
+            val latestSubId = threadRows.lastOrNull { it.subId >= 0 }?.subId ?: -1
+            val category = dominantCategory(messages)
+            Conversation(
+                id = "thread-$threadId",
+                name = contactName ?: address.ifBlank { "Unknown sender" },
+                address = address,
+                avatarColorIndex = Math.floorMod(key.hashCode(), 6),
+                category = category,
+                messages = messages,
+                unreadCount = messages.count { it.isUnread },
+                isPinned = false,
+                simLabel = simLabel(context, latestSubId, sims),
+                categoryReason = messages.firstOrNull { it.flagReason != null }?.flagReason,
+                threadId = threadId,
+                subscriptionId = latestSubId,
+            )
+        }.sortedByDescending { it.messages.lastOrNull()?.timestamp ?: 0L }
+
+        return conversations
+    }
+
+    private fun toMessage(
+        row: SmsRow,
+        fallbackAddress: String,
+        shieldEnabled: Boolean,
+        isContact: Boolean,
+        trusted: Boolean,
+        now: Long,
+    ): Message {
+        val outgoing = row.type == TYPE_SENT || row.type == TYPE_OUTBOX ||
+            row.type == TYPE_FAILED || row.type == TYPE_QUEUED
+        var category = TelaCategory.PERSONAL
+        var flagReason: String? = null
+        if (!outgoing && shieldEnabled) {
+            val verdict = ShieldEngine.classify(
+                sender = row.address.ifBlank { fallbackAddress },
+                body = row.body,
+                isContact = isContact,
+            )
+            if (trusted && verdict.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
+                // A trusted sender overrides only spam/fraud flags; OTP and transaction
+                // categories still work for their messages.
+                category = TelaCategory.PERSONAL
+            } else {
+                category = verdict.category
+                if (verdict.isFlagged) flagReason = verdict.reasons.joinToString(" • ")
+            }
+        }
+        val status = if (!outgoing) {
+            DeliveryState.SENT
+        } else {
+            SmsDeliveryTracker.stateFor(row.id) ?: when (row.type) {
+                TYPE_OUTBOX, TYPE_QUEUED -> DeliveryState.SENDING
+                TYPE_FAILED -> DeliveryState.FAILED
+                else -> DeliveryState.SENT
+            }
+        }
+        return Message(
+            id = "sms-${row.id}",
+            body = row.body,
+            timeLabel = TelephonyFormatting.formatMessageTime(row.date, now),
+            isOutgoing = outgoing,
+            category = category,
+            status = status,
+            flagReason = flagReason,
+            isUnread = !outgoing && !row.read,
+            timestamp = row.date,
+            threadId = row.threadId,
+        )
+    }
+
+    /** Inserts one incoming SMS into the provider as the default SMS app. */
+    fun insertIncoming(
+        context: Context,
+        address: String,
+        body: String,
+        timestamp: Long,
+        subscriptionId: Int,
+    ): Long {
+        val app = context.applicationContext
+        val threadId = Telephony.Threads.getOrCreateThreadId(app, address)
+        val values = ContentValues().apply {
+            put(COLUMN_ADDRESS, address)
+            put(COLUMN_BODY, body)
+            put(COLUMN_DATE, timestamp)
+            put(COLUMN_DATE_SENT, timestamp)
+            put(COLUMN_READ, 0)
+            put(COLUMN_SEEN, 0)
+            put(COLUMN_TYPE, TYPE_INBOX)
+            put(COLUMN_STATUS, -1)
+            put(COLUMN_THREAD_ID, threadId)
+            if (subscriptionId >= 0) put(COLUMN_SUB_ID, subscriptionId)
+        }
+        val uri = app.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
+            ?: throw IllegalStateException("Could not save the incoming SMS.")
+        contactCache.remove(SenderOverrides.normalizeKey(address))
+        return uri.lastPathSegment?.toLongOrNull() ?: -1L
+    }
+
+    /**
+     * Saves an outgoing row in the provider and hands the message to SmsManager.
+     * PendingIntents update the row and [SmsDeliveryTracker] with real sent and
+     * delivery reports.
+     */
+    fun sendSms(
+        context: Context,
+        address: String,
+        body: String,
+        existingThreadId: Long?,
+        requestedSubscriptionId: Int,
+    ): SendReceipt {
+        val app = context.applicationContext
+        if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
+            throw IllegalStateException("Set Tela as your default SMS app and allow SMS permissions first.")
+        }
+        if (address.isBlank()) throw IllegalArgumentException("Add a phone number before sending.")
+        if (body.isBlank()) throw IllegalArgumentException("Message is empty.")
+
+        val subId = resolveSubscriptionId(app, requestedSubscriptionId)
+        val manager = smsManagerFor(app, subId)
+        val parts = manager.divideMessage(body)
+        if (parts.isNullOrEmpty()) throw IllegalArgumentException("Message is empty.")
+        val threadId = existingThreadId ?: Telephony.Threads.getOrCreateThreadId(app, address)
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put(COLUMN_ADDRESS, address)
+            put(COLUMN_BODY, body)
+            put(COLUMN_DATE, now)
+            put(COLUMN_READ, 1)
+            put(COLUMN_SEEN, 1)
+            put(COLUMN_TYPE, TYPE_OUTBOX)
+            put(COLUMN_STATUS, STATUS_PENDING)
+            put(COLUMN_THREAD_ID, threadId)
+            if (subId >= 0) put(COLUMN_SUB_ID, subId)
+        }
+        val uri = app.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
+            ?: throw IllegalStateException("Could not save the outgoing SMS.")
+        val rowId = uri.lastPathSegment?.toLongOrNull()
+            ?: throw IllegalStateException("Could not save the outgoing SMS.")
+        SmsDeliveryTracker.register(rowId, parts.size)
+
+        try {
+            if (parts.size == 1) {
+                manager.sendTextMessage(
+                    address,
+                    null,
+                    body,
+                    receiptPendingIntent(app, SmsStatusReceiver.ACTION_SMS_SENT, rowId, 0),
+                    receiptPendingIntent(app, SmsStatusReceiver.ACTION_SMS_DELIVERED, rowId, 0),
+                )
+            } else {
+                val sentIntents = ArrayList<PendingIntent>(parts.size)
+                val deliveryIntents = ArrayList<PendingIntent>(parts.size)
+                parts.indices.forEach { index ->
+                    sentIntents.add(receiptPendingIntent(app, SmsStatusReceiver.ACTION_SMS_SENT, rowId, index))
+                    deliveryIntents.add(receiptPendingIntent(app, SmsStatusReceiver.ACTION_SMS_DELIVERED, rowId, index))
+                }
+                manager.sendMultipartTextMessage(address, null, parts, sentIntents, deliveryIntents)
+            }
+        } catch (error: Exception) {
+            SmsDeliveryTracker.markFailed(rowId)
+            markRowFailed(app, rowId)
+            throw IllegalStateException(error.message ?: "The phone could not send this SMS.", error)
+        }
+        return SendReceipt(rowId = rowId, threadId = threadId, subscriptionId = subId)
+    }
+
+    private fun receiptPendingIntent(
+        context: Context,
+        action: String,
+        rowId: Long,
+        partIndex: Int,
+    ): PendingIntent {
+        val intent = Intent(context, SmsStatusReceiver::class.java).apply {
+            this.action = action
+            putExtra(SmsStatusReceiver.EXTRA_ROW_ID, rowId)
+            putExtra(SmsStatusReceiver.EXTRA_PART_INDEX, partIndex)
+        }
+        val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        return PendingIntent.getBroadcast(
+            context,
+            requestCodes.incrementAndGet(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+        )
+    }
+
+    private fun markRowFailed(context: Context, rowId: Long) {
+        val values = ContentValues().apply {
+            put(COLUMN_TYPE, TYPE_FAILED)
+            put(COLUMN_STATUS, STATUS_FAILED)
+        }
+        runCatching {
+            context.contentResolver.update(
+                Telephony.Sms.CONTENT_URI,
+                values,
+                "$COLUMN_ID = ?",
+                arrayOf(rowId.toString()),
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun smsManagerFor(context: Context, subscriptionId: Int): SmsManager {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val base = context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
+            if (subscriptionId >= 0) base.createForSubscriptionId(subscriptionId) else base
+        } else {
+            if (subscriptionId >= 0) {
+                SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            } else {
+                SmsManager.getDefault()
+            }
+        }
+    }
+
+    private fun resolveSubscriptionId(context: Context, requested: Int): Int {
+        val sims = activeSims(context)
+        if (requested >= 0 && (sims.isEmpty() || sims.any { it.subscriptionId == requested })) {
+            return requested
+        }
+        return TelephonyPermissions.defaultSmsSubscriptionId(context)
+    }
+
+    fun markThreadRead(context: Context, threadId: Long) {
+        val values = ContentValues().apply {
+            put(COLUMN_READ, 1)
+            put(COLUMN_SEEN, 1)
+        }
+        context.applicationContext.contentResolver.update(
+            Telephony.Sms.CONTENT_URI,
+            values,
+            "$COLUMN_THREAD_ID = ? AND $COLUMN_READ = 0",
+            arrayOf(threadId.toString()),
+        )
+    }
+
+    fun deleteThread(context: Context, threadId: Long): Int =
+        context.applicationContext.contentResolver.delete(
+            Telephony.Sms.CONTENT_URI,
+            "$COLUMN_THREAD_ID = ?",
+            arrayOf(threadId.toString()),
+        )
+
+    /** Clean Slate: permanently removes all SMS and MMS rows from the Telephony store. */
+    fun deleteAllMessages(context: Context): Int {
+        val resolver = context.applicationContext.contentResolver
+        val smsDeleted = resolver.delete(Telephony.Sms.CONTENT_URI, null, null)
+        runCatching { resolver.delete(Telephony.Mms.CONTENT_URI, null, null) }
+        SmsDeliveryTracker.clear()
+        return smsDeleted
+    }
+
+    fun lookupContactName(context: Context, address: String): String? {
+        val trimmed = address.trim()
+        if (trimmed.isEmpty() || !TelephonyPermissions.canReadContacts(context)) return null
+        val key = SenderOverrides.normalizeKey(trimmed)
+        if (key.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        contactCache[key]?.let { cached ->
+            if (now - cached.savedAt < CONTACT_CACHE_TTL_MS) return cached.name
+        }
+        val name = try {
+            val uri = ContactsContract.PhoneLookup.CONTENT_FILTER_URI.buildUpon()
+                .appendPath(trimmed)
+                .build()
+            context.applicationContext.contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+            }
+        } catch (error: SecurityException) {
+            return null
+        } catch (error: Exception) {
+            null
+        }
+        contactCache[key] = CachedContact(name, now)
+        return name
+    }
+
+    @SuppressLint("MissingPermission")
+    fun activeSims(context: Context, forceRefresh: Boolean = false): List<SimInfo> {
+        val now = System.currentTimeMillis()
+        val cached = simCache
+        if (!forceRefresh && cached != null && now - cached.first < SIM_CACHE_TTL_MS) return cached.second
+        val loaded = runCatching {
+            val manager = context.applicationContext.getSystemService(SubscriptionManager::class.java)
+                ?: return@runCatching emptyList()
+            val infos = manager.activeSubscriptionInfoList ?: emptyList()
+            infos.mapIndexed { index, info ->
+                val slot = if (info.simSlotIndex >= 0) info.simSlotIndex else index
+                val carrier = runCatching { info.carrierName?.toString()?.trim() }
+                    .getOrNull()
+                    .orEmpty()
+                    .ifEmpty {
+                        runCatching { info.displayName?.toString()?.trim() }.getOrNull().orEmpty()
+                    }
+                SimInfo(
+                    subscriptionId = info.subscriptionId,
+                    label = if (carrier.isEmpty()) "SIM ${slot + 1}" else "$carrier • SIM ${slot + 1}",
+                    slotIndex = slot,
+                )
+            }
+        }.getOrDefault(emptyList())
+        simCache = now to loaded
+        return loaded
+    }
+
+    fun simLabel(context: Context, subscriptionId: Int, sims: List<SimInfo> = activeSims(context)): String {
+        if (subscriptionId >= 0) {
+            sims.firstOrNull { it.subscriptionId == subscriptionId }?.let { return it.label }
+            if (sims.isEmpty()) return "SIM"
+            return "Default SIM"
+        }
+        return if (sims.size == 1) sims.first().label else "Default SIM"
+    }
+
+    fun defaultSimLabel(context: Context): String {
+        val subId = TelephonyPermissions.defaultSmsSubscriptionId(context)
+        return simLabel(context, subId)
+    }
+}

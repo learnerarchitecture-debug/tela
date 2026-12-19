@@ -26,6 +26,8 @@ data class Message(
     val status: DeliveryState = DeliveryState.SENT,
     val flagReason: String? = null,
     val isUnread: Boolean = false,
+    val timestamp: Long = 0L,
+    val threadId: Long? = null,
 )
 
 data class Conversation(
@@ -39,6 +41,10 @@ data class Conversation(
     val isPinned: Boolean,
     val simLabel: String,
     val categoryReason: String? = null,
+    /** Telephony thread id, or null for a local draft thread not yet in the SMS provider. */
+    val threadId: Long? = null,
+    /** Subscription (SIM) id used for this thread, or -1 for the default SIM. */
+    val subscriptionId: Int = -1,
 ) {
     val preview: String get() = messages.lastOrNull()?.body.orEmpty()
     val lastTimeLabel: String get() = messages.lastOrNull()?.timeLabel.orEmpty()

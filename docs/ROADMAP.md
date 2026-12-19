@@ -1,39 +1,45 @@
 # Roadmap
 
-Status legend: ✅ done · 🟡 in progress / preview · 🔴 planned
+Status legend: ✅ done · 🟡 partial / alpha · 🔴 planned
 
-## 1. Preview + updater — current
+## 1. Preview + updater — shipped (`v0.1.0-alpha01`)
 
 - ✅ Brand system, launcher icons, splash and Compose launch animation
-- ✅ Onboarding, inbox, conversation, Shield, Settings and Clean Slate UI (sample data)
+- ✅ Onboarding, inbox, conversation, Shield, Settings and Clean Slate UI
 - ✅ Tela Shield deterministic on-device rule engine with unit tests
-- ✅ Clean Slate permanent deletion with `DELETE` confirmation and optional plain-JSON backup
 - ✅ GitHub Releases updater: check, auto-download, SHA-256, Android-confirmed install
 - ✅ CI workflow (tests, lint, debug APK) and signed release workflow
-- ✅ Documentation set and public preview repository
+- ✅ Documentation set and public repository
 
-**Exit criteria:** build, tests and lint pass; preview limitations are clearly stated in
-the app and docs; updater is verified with a real release-signed install.
+## 2. Real SMS core — current (`v0.2.0-alpha01`)
 
-## 2. Telephony engine — next
-
-- 🔴 Default SMS role onboarding via `RoleManager.ROLE_SMS` (Android 10+) and the legacy
+- ✅ Default SMS role onboarding via `RoleManager.ROLE_SMS` (Android 10+) and the legacy
   `ACTION_CHANGE_DEFAULT` flow on Android 8–9
-- 🔴 Runtime permissions: `READ_SMS`, `SEND_SMS`, `RECEIVE_SMS`, `RECEIVE_MMS`,
-  `RECEIVE_WAP_PUSH`, `READ_PHONE_STATE`, `POST_NOTIFICATIONS` (Android 13+), optional
-  `READ_CONTACTS`
-- 🔴 Telephony provider repository: read conversations/messages, thread grouping, contact
-  names, MMS metadata
-- 🔴 Sending via `SmsManager`: single/dual-SIM selection, multipart SMS, sent and
-  delivery reports, failure states
-- 🔴 MMS download/send pipeline and Wi-Fi-only auto-download setting
-- 🔴 Default-SMS-app manifest components (SMS/MMS/WAP-push receivers)
-- 🔴 Notifications with OTP lock-screen masking and hide-preview setting
-- 🔴 Real conversation list, unread counts, archive/block and permanent deletion
-- 🔴 Wire `ShieldEngine` into incoming messages and persist category decisions
+- ✅ Runtime permissions: `READ_SMS`, `RECEIVE_SMS`, `SEND_SMS`, plus optional
+  `RECEIVE_MMS`, `RECEIVE_WAP_PUSH`, `READ_PHONE_STATE`, `READ_CONTACTS` and
+  `POST_NOTIFICATIONS` (Android 13+)
+- ✅ Telephony provider repository: read conversations/messages from `content://sms`,
+  thread grouping, contact names when allowed, SIM labels
+- ✅ Sending via `SmsManager`: single/multipart SMS, dual-SIM subscription selection where
+  available, sent and delivery reports while the app process is alive, failure states
+- ✅ Default-SMS-app manifest components: `SMS_DELIVER` receiver, `WAP_PUSH_DELIVER`
+  receiver, `RESPOND_VIA_MESSAGE` service and `sms:`/`smsto:`/`mms:`/`mmsto:` handlers
+- ✅ Incoming SMS inserted into the Telephony provider; incoming notifications with
+  hide-preview and OTP lock-screen masking; notification taps open the thread
+- ✅ Real conversation list, unread counts, local trust/block overrides and permanent
+  thread/message deletion
+- ✅ `ShieldEngine` wired into real incoming SMS and existing inbox rows
+- ✅ Clean Slate permanently deletes SMS and MMS from Android's Telephony store, with
+  optional unencrypted JSON backup first, or resets the app
+- ✅ Intent handling for `sms:` links, shared text and quick replies
+- 🟡 MMS download, viewing and sending are **not implemented**; `WAP_PUSH_DELIVER` shows
+  an honest "not supported yet" notification, and inbound MMS is not stored or rendered
+- 🟡 Delivery reports are tracked in process memory; after a restart outgoing messages
+  show as Sent rather than Delivered
+- 🟡 Block/trust overrides are local to Tela and managed by resetting the app for now
 
-**Exit criteria:** Tela can be set as the default SMS app, send/receive/delete real
-SMS/MMS on dual-SIM devices, and pass a device test matrix on Android 8–15.
+**Remaining exit criteria:** MMS pipeline, persisted delivery-report state, device test
+matrix on Android 8–15 and dual-SIM devices.
 
 ## 3. Tela Vault and privacy controls
 
@@ -65,8 +71,8 @@ provider, app lock enforced, documented threat model.
 
 - 🔴 Complete v1.0 private pre-release validation
 - 🔴 Confirm **GPL-3.0** adoption and add `LICENSE` before the v1.1 open-source release
-- 🔴 Public release notes, contribution guidelines and issue templates (partially ready)
-- 🔴 First public release tag and signed APK
+- 🟡 Public release notes, contribution guidelines and issue templates
+- 🟡 First signed public release tag/APK (signing secrets still need to be configured)
 
 > Tela is an independent project and is not affiliated with TRAI, DoT, any bank, carrier
 > or government body.

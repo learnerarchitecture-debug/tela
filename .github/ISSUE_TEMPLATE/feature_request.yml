@@ -7,8 +7,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Tela is currently a preview build. Please check the README status table and `docs/ROADMAP.md` first —
-        real SMS/MMS, Tela Vault encryption, app lock enforcement and the ML classifier are already planned.
+        Tela is currently an alpha build with real SMS. Please check the README status table and `docs/ROADMAP.md` first —
+        MMS, Tela Vault encryption, app lock enforcement and the ML classifier are planned or partial.
   - type: textarea
     id: problem
     attributes:
@@ -37,7 +37,7 @@ body:
         - Clean Slate / deletion / backups
         - GitHub updater / releases
         - Documentation / build / CI
-        - Telephony engine (planned)
+        - Telephony / SMS engine
         - Other
     validations:
       required: true

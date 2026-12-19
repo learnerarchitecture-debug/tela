@@ -22,16 +22,26 @@ What is covered:
   identifiers, debug suffix and build metadata), APK channel selection, JSON parsing
   (including JSON `null` digest handling), compatibility notes, highest-release
   selection and debug-file-name detection.
-- **lintDebug** — manifest, resource, API-level and accessibility lint checks. The
-  preview has zero lint errors; warnings are limited to the oversized splash vector,
-  "newer dependency available" notices and similar advisories.
+- **TelephonyHelpersTest** — sender-key normalization for Indian numbers and sender
+  headers, message/thread/date formatting, and multipart Sending/Sent/Delivered/Failed
+  delivery-state transitions.
+- **lintDebug** — manifest, resource, permission/API-level and accessibility lint checks.
+  The current build has zero lint errors; remaining warnings are the oversized splash
+  vector, "newer dependency available" notices and similar advisories.
 
 CI runs the same three commands on every push to `main` and every pull request.
 
 ## Manual device checklist
 
 Install either a release-signed APK (needed for the full updater flow) or a debug APK
-(`app\build\outputs\apk\debug\app-debug.apk`).
+(`app\build\outputs\apk\debug\app-debug.apk`). Real SMS testing needs an active SIM and
+cellular network; ideally test on a second device or with a trusted number you control.
+
+> Debug builds use `app.tela.sms.debug`, so they can sit beside a release install, but
+> they cannot update a production-signed release in place. Clean Slate **permanently
+> deletes real messages** from the Telephony provider — test on a device you can afford
+> to clean, and back up first if needed (backups are plain unencrypted JSON in app-private
+> storage).
 
 ### Launch and onboarding
 
@@ -39,33 +49,76 @@ Install either a release-signed APK (needed for the full updater flow) or a debu
       reveals onboarding on first run.
 - [ ] Onboarding has three pages; the last page contains the exact credit
       "Developed by Ayush Gupta."
-- [ ] Finishing onboarding opens the inbox; relaunching skips onboarding.
+- [ ] Finishing onboarding opens the inbox; without SMS setup the setup card is shown
+      and the subtitle says SMS setup is needed.
 - [ ] Light, dark and system themes all render readable text and status-bar icons.
 
-### Inbox, chat and Shield
+### Default SMS role and permissions
 
-- [ ] Inbox shows sample conversations, unread badges, SIM labels and category badges.
-- [ ] Search and filter chips narrow the list; empty states are readable.
-- [ ] New-message sheet creates a conversation and opens it.
-- [ ] Opening a conversation marks it read; sending a message appends a demo bubble.
-- [ ] Attachment tap shows the preview note (no real MMS is sent).
-- [ ] Fraud/spam threads show the plain-language safety banner, reasons and trust/block
-      actions.
+- [ ] Tapping **Set Tela as default SMS app** opens the system default-SMS dialog
+      (Android 10+: `RoleManager`; Android 8–9: `ACTION_CHANGE_DEFAULT`).
+- [ ] After confirming, Settings shows Default SMS app = Active. If Tela is not chosen,
+      the setup card remains.
+- [ ] Tapping **Allow SMS permissions** requests SMS permissions plus optional contacts,
+      phone state and (Android 13+) notifications. Denying core SMS permissions keeps the
+      setup card visible; denying contacts/notifications still lets SMS work (contact
+      names/notifications simply stay absent).
+- [ ] Revoking the default-SMS role or SMS permissions in Android Settings and returning
+      to Tela shows the setup card again and blocks reading/sending.
+- [ ] With setup complete, the inbox loads existing SMS from the SIM/provider instead of
+      sample conversations.
+
+### Real inbox, sending and Shield
+
+- [ ] Existing conversations appear with correct sender names/numbers, latest message
+      preview, time and SIM label (dual-SIM labels appear once phone-state permission is
+      allowed).
+- [ ] Unread messages show badges; opening a thread clears unread state in Tela and
+      marks the provider row read.
+- [ ] Search and filter chips narrow the real list; empty/filter states are readable.
+- [ ] **New message**: entering a number opens a thread with a prefilled draft if given;
+      sending from the composer creates an outgoing SMS bubble.
+- [ ] Sending to another phone delivers a real SMS; multipart (long) messages arrive
+      complete; the bubble moves from Sending to Sent and, where the carrier supports
+      delivery reports, to Delivered. Airplane mode/failed sends show Failed and a notice.
+- [ ] Sending is blocked with a clear notice while Tela lacks default-SMS role or core
+      permissions, and the draft stays in the composer.
+- [ ] **Incoming SMS** (from another phone) arrives in the right thread, updates unread
+      state, and posts a notification when notification permission is granted.
+- [ ] Notification tap opens the correct thread; hide-preview and OTP lock-screen
+      masking settings take effect on new incoming messages (OTP notification shows
+      "New verification code" on the lock screen when masking is on).
+- [ ] A blocked sender's thread is hidden/deleted; new SMS from that sender is not saved
+      to the inbox.
+- [ ] A flagged spam/fraud thread shows the plain-language safety banner; **Trust
+      sender** clears spam/fraud flags for that sender, and **Block** removes the thread.
+- [ ] `sms:+91...?body=...` links and shared text open Tela's composer; quick reply from
+      the system notification/dialer sends through Tela.
+- [ ] Attachment tap explains that MMS is not supported; an incoming MMS triggers only
+      the honest MMS-not-supported notification (no download).
+
+### Shield tab and Settings
+
 - [ ] Shield tab shows category counts, flagged threads and reporting guidance
       (1930, cybercrime.gov.in, Chakshu / Sanchar Saathi).
-
-### Settings and Clean Slate
-
 - [ ] Settings cards render without clipping in light and dark themes.
 - [ ] Developer credit reads exactly "Developed by Ayush Gupta."
-- [ ] Theme chips switch the app theme.
-- [ ] Toggles change state visually (preview-only, not system-enforced).
+- [ ] Theme chips switch the app theme; Shield and notification toggles persist across
+      relaunch (Shield scanning changes classification after refresh).
+
+### Clean Slate
+
 - [ ] Clean Slate: deleting all conversations requires typing `DELETE`; cancel does
-      nothing; backup-first writes a file and reports its name; turning backup off
-      deletes without a backup; deletion is permanent.
-- [ ] Reset app clears onboarding/settings and returns to onboarding.
-- [ ] **Only for testing:** backups are plain JSON in app-private storage; do not store
-      sensitive real messages in this preview.
+      nothing; backup-first writes a plain JSON file to app-private storage and reports
+      its name; turning backup off deletes without a backup.
+- [ ] Deletion is permanent in the Telephony provider (check another SMS app or the
+      system's SMS store after restoring Tela's role); there is no undo.
+- [ ] With backup-first on and storage unavailable/failing, nothing is deleted and an
+      error is shown.
+- [ ] Reset app clears onboarding/settings/overrides and returns to onboarding; system
+      role assignment is controlled by Android and may remain set.
+- [ ] **Do not put real sensitive message content in backups** unless you accept that
+      they are plain unencrypted JSON in app-private storage.
 
 ### GitHub updater
 
@@ -77,34 +130,26 @@ Prerequisite: a release must exist on
 - [ ] **Manual check:** with an older installed version, **Check for updates** finds the
       newest non-draft release (including pre-releases).
 - [ ] **Debug build:** the release card appears, explains that this debug build cannot
-      install the production-signed APK, and offers **View release on GitHub** instead
-      of an install button.
+      install the production-signed APK because the package/signing key differs, and
+      offers **View release on GitHub** instead of an install button.
 - [ ] **Release build, automatic updates on:** on app launch after onboarding, the
       update checks and downloads automatically over HTTPS, ending at **Ready to
       install**.
-- [ ] **Release build, automatic updates off:** relaunching does not trigger a check;
-      tapping **Check for updates** shows **Update available** with a **Download
-      update** button, and does not download until tapped.
-- [ ] **Install permission:** on first install, tapping **Install update** opens the
-      system "install unknown apps" screen for Tela. After enabling it and returning,
-      tapping **Install update** opens Android's package installer.
+- [ ] **Install permission:** tapping **Install update** opens the system "install
+      unknown apps" screen when needed, then Android's package installer.
 - [ ] **Confirmation:** Android asks for confirmation; cancelling leaves the installed
       version unchanged and Tela still offers **Install update**.
 - [ ] **Install succeeds:** confirming updates the app in place; Settings shows the new
       version and a subsequent check reports up to date.
-- [ ] **Signature mismatch:** a release APK signed with a different key is rejected by
-      Android, not silently replaced.
 - [ ] **Offline:** with network disabled, a manual check shows a readable error and
       **Try again**; an automatic launch check leaves the updater idle.
-- [ ] **Reuse:** if the APK for the latest tag is already downloaded, a new check goes
-      straight to **Ready to install**.
-- [ ] **Storage:** the downloaded APK is under app-private `files/updates/`; no other
-      app data is exposed by the FileProvider.
+- [ ] **Storage:** downloaded APKs live under app-private `files/updates/`; no other app
+      data is exposed by the FileProvider.
 
 ### Regression checks
 
 - [ ] `testDebugUnitTest`, `lintDebug` and `assembleDebug` pass locally.
 - [ ] The release workflow successfully produces `tela-<tag>-release.apk` for a test tag
       (see [RELEASING.md](RELEASING.md)).
-- [ ] README and in-app copy do not claim real SMS/MMS, encryption or app-lock
-      enforcement that is not implemented yet.
+- [ ] README and in-app copy do not claim MMS, encryption or app-lock enforcement that is
+      not implemented yet.

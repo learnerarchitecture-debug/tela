@@ -1,8 +1,9 @@
 # Contributing to Tela
 
 Thanks for your interest in Tela — an India-first, English-language SMS app in the making.
-The project is currently a **preview build**; please read the README status table and
-avoid describing planned capabilities as already working.
+The project is currently an **alpha build** with real SMS; please read the README status
+table and avoid describing MMS, planned Vault/app-lock features or other unimplemented
+capabilities as already working.
 
 ## Development setup
 
@@ -25,9 +26,9 @@ CI runs these same checks. Please make sure they pass before opening a pull requ
 
 ## Guidelines
 
-- **Honesty first:** if a feature is simulated, preview-only or planned, say so in UI
-  copy, docs and PR descriptions. Never claim real SMS, encryption or app-lock protection
-  until it is implemented and tested.
+- **Honesty first:** if a feature is partial or planned (for example MMS, encryption or
+  app lock), say so in UI copy, docs and PR descriptions. Never claim a capability until
+  it is implemented and tested.
 - **Kotlin style:** follow the official Kotlin style (`kotlin.code.style=official`) and the
   existing Compose/Material 3 patterns.
 - **UI:** keep screens responsive and accessible, support light/dark themes, avoid
@@ -50,7 +51,8 @@ CI runs these same checks. Please make sure they pass before opening a pull requ
 
 - [ ] `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` passes.
 - [ ] New behavior has tests or a documented manual test step.
-- [ ] No false claims about SMS/MMS, encryption, app lock or updates in UI/docs.
+- [ ] No false claims about MMS, encryption, app lock or updates in UI/docs; real SMS
+      limitations are stated honestly.
 - [ ] Screenshots or a short screen recording for UI changes when possible.
 - [ ] No secrets or build artifacts committed.
 - [ ] Changelog entry added under `[Unreleased]` for user-visible changes.

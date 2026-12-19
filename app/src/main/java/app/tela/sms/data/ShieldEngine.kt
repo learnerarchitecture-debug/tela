@@ -1,7 +1,7 @@
 package app.tela.sms.data
 
 /**
- * Tela Shield — preview on-device rule engine.
+ * Tela Shield — on-device rule engine.
  *
  * This is the deterministic first stage of the classifier described in the plan:
  * it runs locally, needs no network, and produces an explainable verdict. A compact
