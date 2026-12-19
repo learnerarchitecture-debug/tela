@@ -16,6 +16,8 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Mitigate tapjacking overlay attacks; app lock additionally enables FLAG_SECURE.
+        window.decorView.filterTouchesWhenObscured = true
         NotificationHelper.ensureChannels(this)
         // Handle a notification/share/deep-link intent once on fresh launch, not on rotation.
         if (savedInstanceState == null) {

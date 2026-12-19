@@ -57,6 +57,10 @@ object SmsDeliveryTracker {
         states[rowId]?.let { compute(it) }
     }
 
+    fun clearRow(rowId: Long) {
+        states.remove(rowId)
+    }
+
     fun clear() {
         states.clear()
     }

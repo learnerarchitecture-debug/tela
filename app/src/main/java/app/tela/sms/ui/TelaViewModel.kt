@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -11,17 +12,29 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.tela.sms.BuildConfig
+import app.tela.sms.data.AdaptiveShieldProfile
 import app.tela.sms.data.CleanSlateResult
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.Message
+import app.tela.sms.data.ShieldFeedback
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.TelaTab
 import app.tela.sms.data.ThemeMode
 import app.tela.sms.data.dominantCategory
+import app.tela.sms.security.AppLockStore
+import app.tela.sms.security.BackupCodec
+import app.tela.sms.security.BackupConversation
+import app.tela.sms.security.BackupFormat
+import app.tela.sms.security.BackupMessage
+import app.tela.sms.security.SecureStore
+import app.tela.sms.telephony.CategoryDeleteResult
+import app.tela.sms.telephony.DraftStore
+import app.tela.sms.telephony.FlowAutomation
 import app.tela.sms.telephony.NotificationHelper
 import app.tela.sms.telephony.SenderOverrides
+import app.tela.sms.telephony.ShieldLearning
 import app.tela.sms.telephony.TelaIntentRequest
 import app.tela.sms.telephony.TelaIntentRouter
 import app.tela.sms.telephony.TelaPrefs
@@ -29,6 +42,7 @@ import app.tela.sms.telephony.TelephonyEvents
 import app.tela.sms.telephony.TelephonyFormatting
 import app.tela.sms.telephony.TelephonyPermissions
 import app.tela.sms.telephony.TelephonyRepository
+import app.tela.sms.telephony.ThreadPrefs
 import app.tela.sms.updates.UpdateManager
 import app.tela.sms.updates.UpdateRelease
 import app.tela.sms.updates.UpdateState
@@ -38,8 +52,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,13 +67,15 @@ data class ComposeRequest(
 /**
  * App state backed by Android's real Telephony provider.
  *
- * SMS is read, sent, marked read, blocked and deleted through the system provider;
- * settings and GitHub Releases updater state live alongside it. Tela Vault
- * encryption and app lock are still planned and are not claimed here.
+ * SMS is read, sent, marked read, blocked and deleted through the system provider.
+ * Sensitive local data (blocked/trusted senders, drafts, Shield learning, thread
+ * preferences, app-lock PIN hash) is encrypted with Android Keystore AES-256-GCM
+ * via [SecureStore]. Clean Slate backups are encrypted before touching disk.
  */
 class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+    private val draftSaveJobs = mutableMapOf<String, Job>()
 
     var hasOnboarded by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_ONBOARDED, false))
         private set
@@ -108,19 +122,59 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var trustedSenderCount by mutableStateOf(SenderOverrides.trustedCount(application))
         private set
 
-    /** File name of the most recent Clean Slate backup saved in this session. */
-    var lastBackupLabel by mutableStateOf<String?>(null)
+    /** File name of the most recent encrypted Clean Slate backup. */
+    var lastBackupLabel by mutableStateOf(BackupCodec.latestBackupFile(application)?.name)
         private set
 
-    /** Whether Tela checks GitHub and downloads newer releases automatically on launch. */
+    /** Whether Tela checks the update channel and downloads newer releases automatically on launch. */
     var autoDownloadUpdates by mutableStateOf(
         prefs.getBoolean(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, true),
     )
         private set
 
-    /** Current state of the GitHub Releases updater shown in Settings. */
+    /** Current state of the update channel shown in Settings. */
     var updateState by mutableStateOf<UpdateState>(UpdateState.Idle)
         private set
+
+    // ---- Security & Tela Flow state ----
+
+    var appLockEnabled by mutableStateOf(AppLockStore.isEnabled(application))
+        private set
+    var isLocked by mutableStateOf(AppLockStore.isEnabled(application))
+        private set
+    var unlockError by mutableStateOf<String?>(null)
+        private set
+    var autoLockMinutes by mutableStateOf(
+        prefs.getInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, 0).coerceAtLeast(0),
+    )
+        private set
+
+    var autoDeleteOtpMinutes by mutableStateOf(
+        prefs.getInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, 0).coerceAtLeast(0),
+    )
+        private set
+    var quietHoursEnabled by mutableStateOf(
+        prefs.getBoolean(TelaPrefs.KEY_QUIET_HOURS_ENABLED, false),
+    )
+        private set
+    var quietStartHour by mutableStateOf(
+        prefs.getInt(TelaPrefs.KEY_QUIET_START_HOUR, 22).coerceIn(0, 23),
+    )
+        private set
+    var quietEndHour by mutableStateOf(
+        prefs.getInt(TelaPrefs.KEY_QUIET_END_HOUR, 7).coerceIn(0, 23),
+    )
+        private set
+
+    var mutedThreadIds by mutableStateOf(ThreadPrefs.mutedThreadIds(application))
+        private set
+
+    var shieldStats by mutableStateOf(ShieldLearning.stats(application))
+        private set
+
+    private var lastBackgroundAt = 0L
+    private var failedUnlockAttempts = 0
+    private var lockoutUntil = 0L
 
     private var updateJob: Job? = null
     private var refreshJob: Job? = null
@@ -133,6 +187,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshTelephonyStatus(triggerReload = false)
         if (smsReady) refreshInbox()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { BackupCodec.deleteLegacyPlaintextBackups(application) }
+            // Triggers one-time migration of plaintext blocked/trusted prefs.
+            runCatching {
+                SenderOverrides.blockedCount(application)
+                SenderOverrides.trustedCount(application)
+            }
+        }
         viewModelScope.launch {
             TelephonyEvents.changes.collect { refreshInbox() }
         }
@@ -157,8 +219,27 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppResume() {
         val app = getApplication<Application>()
         NotificationHelper.ensureChannels(app)
+        maybeLockOnResume()
         refreshTelephonyStatus(triggerReload = false)
         refreshInbox()
+        if (smsReady && autoDeleteOtpMinutes > 0) {
+            val shield = shieldEnabled
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { FlowAutomation.cleanupExpiredOtps(app, shield) }
+            }
+        }
+        if (hasOnboarded && autoDownloadUpdates && !isLocked) {
+            val lastCheck = prefs.getLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
+            if (System.currentTimeMillis() - lastCheck > AUTO_UPDATE_RECHECK_MS) {
+                autoUpdateCheckStarted = false
+                autoCheckForUpdates()
+            }
+        }
+    }
+
+    /** Called when the activity goes to the background; starts the auto-lock timer. */
+    fun onAppBackground() {
+        if (appLockEnabled) lastBackgroundAt = SystemClock.elapsedRealtime()
     }
 
     fun refreshTelephonyStatus(triggerReload: Boolean = true) {
@@ -205,6 +286,233 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         hideNotificationContent = enabled
         prefs.edit().putBoolean(TelaPrefs.KEY_HIDE_PREVIEW, enabled).apply()
     }
+
+    // ---- App lock ----
+
+    /** Enables the local PIN lock. Returns an error message, or null on success. */
+    fun enableAppLock(pin: String, confirmPin: String): String? {
+        if (!pin.all { it.isDigit() } || pin.length !in 4..6) {
+            return "Use a 4–6 digit PIN."
+        }
+        if (pin != confirmPin) return "The PINs do not match."
+        val app = getApplication<Application>()
+        if (!AppLockStore.setPin(app, pin)) return "Could not save the PIN."
+        appLockEnabled = true
+        isLocked = false
+        unlockError = null
+        failedUnlockAttempts = 0
+        lockoutUntil = 0L
+        return null
+    }
+
+    /** Changes the lock PIN after verifying the current PIN. */
+    fun changeAppLockPin(currentPin: String, newPin: String, confirmPin: String): String? {
+        val app = getApplication<Application>()
+        if (!AppLockStore.verifyPin(app, currentPin)) return "Current PIN is incorrect."
+        if (!newPin.all { it.isDigit() } || newPin.length !in 4..6) return "Use a 4–6 digit PIN."
+        if (newPin != confirmPin) return "The new PINs do not match."
+        if (!AppLockStore.setPin(app, newPin)) return "Could not save the new PIN."
+        appLockEnabled = true
+        return null
+    }
+
+    /** Disables the PIN lock after verifying the current PIN. */
+    fun disableAppLock(pin: String): String? {
+        val app = getApplication<Application>()
+        if (!AppLockStore.verifyPin(app, pin)) return "Incorrect PIN."
+        AppLockStore.clearPin(app)
+        appLockEnabled = false
+        isLocked = false
+        unlockError = null
+        return null
+    }
+
+    fun updateAutoLockMinutes(minutes: Int) {
+        val allowed = setOf(0, 1, 5, 15)
+        val safe = if (minutes in allowed) minutes else 0
+        autoLockMinutes = safe
+        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+            .edit().putInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, safe).apply()
+    }
+
+    fun lockNow() {
+        if (!appLockEnabled) return
+        isLocked = true
+        unlockError = null
+    }
+
+    fun unlockWithPin(pin: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now < lockoutUntil) {
+            val seconds = ((lockoutUntil - now) / 1000L).coerceAtLeast(1L)
+            unlockError = "Too many attempts. Try again in ${seconds}s."
+            return false
+        }
+        val app = getApplication<Application>()
+        if (AppLockStore.verifyPin(app, pin)) {
+            isLocked = false
+            unlockError = null
+            failedUnlockAttempts = 0
+            lockoutUntil = 0L
+            return true
+        }
+        failedUnlockAttempts++
+        if (failedUnlockAttempts >= MAX_UNLOCK_ATTEMPTS) {
+            failedUnlockAttempts = 0
+            lockoutUntil = now + UNLOCK_LOCKOUT_MS
+            unlockError = "Too many attempts. Try again in 30s."
+        } else {
+            unlockError = "Incorrect PIN. ${MAX_UNLOCK_ATTEMPTS - failedUnlockAttempts} attempts left."
+        }
+        return false
+    }
+
+    /** Called after Android's own device-credential screen succeeds. */
+    fun unlockWithDeviceCredential() {
+        isLocked = false
+        unlockError = null
+        failedUnlockAttempts = 0
+        lockoutUntil = 0L
+    }
+
+    fun clearUnlockError() {
+        unlockError = null
+    }
+
+    private fun maybeLockOnResume() {
+        if (!appLockEnabled || isLocked) return
+        val backgroundAt = lastBackgroundAt
+        lastBackgroundAt = 0L
+        if (backgroundAt <= 0L) return
+        val elapsed = SystemClock.elapsedRealtime() - backgroundAt
+        val timeoutMs = autoLockMinutes * 60_000L
+        if (timeoutMs == 0L || elapsed >= timeoutMs) {
+            isLocked = true
+            unlockError = null
+        }
+    }
+
+    // ---- Tela Flow automation ----
+
+    fun updateAutoDeleteOtpMinutes(minutes: Int) {
+        val safe = if (minutes in setOf(0, 5, 15, 30, 60)) minutes else 0
+        autoDeleteOtpMinutes = safe
+        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+            .edit().putInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, safe).apply()
+    }
+
+    fun updateQuietHoursEnabled(enabled: Boolean) {
+        quietHoursEnabled = enabled
+        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(TelaPrefs.KEY_QUIET_HOURS_ENABLED, enabled).apply()
+    }
+
+    fun updateQuietStartHour(hour: Int) {
+        val safe = ((hour % 24) + 24) % 24
+        quietStartHour = safe
+        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+            .edit().putInt(TelaPrefs.KEY_QUIET_START_HOUR, safe).apply()
+    }
+
+    fun updateQuietEndHour(hour: Int) {
+        val safe = ((hour % 24) + 24) % 24
+        quietEndHour = safe
+        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+            .edit().putInt(TelaPrefs.KEY_QUIET_END_HOUR, safe).apply()
+    }
+
+    // ---- Shield learning ----
+
+    fun resetShieldLearning() {
+        val app = getApplication<Application>()
+        ShieldLearning.reset(app)
+        shieldStats = ShieldLearning.stats(app)
+        actionNotice = "Shield's learned behaviour was cleared."
+        refreshInbox()
+    }
+
+    fun blockedSenders(): List<String> =
+        SenderOverrides.blockedKeys(getApplication()).sorted()
+
+    fun trustedSenders(): List<String> =
+        SenderOverrides.trustedKeys(getApplication()).sorted()
+
+    fun removeBlockedSender(address: String) {
+        val app = getApplication<Application>()
+        SenderOverrides.unblock(app, address)
+        refreshSenderCounts()
+        actionNotice = "Unblocked $address."
+        refreshInbox()
+    }
+
+    fun removeTrustedSender(address: String) {
+        val app = getApplication<Application>()
+        SenderOverrides.removeTrust(app, address)
+        refreshSenderCounts()
+        actionNotice = "Removed trust for $address."
+        refreshInbox()
+    }
+
+    private fun refreshSenderCounts() {
+        val app = getApplication<Application>()
+        blockedSenderCount = SenderOverrides.blockedCount(app)
+        trustedSenderCount = SenderOverrides.trustedCount(app)
+    }
+
+    // ---- Drafts ----
+
+    fun savedDraft(address: String): String =
+        DraftStore.get(getApplication(), address)
+
+    fun saveDraft(address: String, draft: String) {
+        val app = getApplication<Application>()
+        val key = SenderOverrides.normalizeKey(address)
+        if (key.isEmpty()) return
+        draftSaveJobs.remove(key)?.cancel()
+        draftSaveJobs[key] = viewModelScope.launch {
+            kotlinx.coroutines.delay(350)
+            withContext(Dispatchers.IO) {
+                runCatching { DraftStore.save(app, address, draft) }
+            }
+            draftSaveJobs.remove(key)
+        }
+    }
+
+    // ---- Thread pin / mute ----
+
+    fun togglePinConversation(id: String) {
+        val app = getApplication<Application>()
+        val index = conversations.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val conversation = conversations[index]
+        val threadId = conversation.threadId
+        if (threadId == null) {
+            actionNotice = "Send a message first, then pin this conversation."
+            return
+        }
+        val pinned = ThreadPrefs.togglePin(app, threadId)
+        conversations[index] = conversation.copy(isPinned = pinned)
+        actionNotice = if (pinned) "Conversation pinned." else "Conversation unpinned."
+    }
+
+    fun toggleMuteConversation(id: String) {
+        val app = getApplication<Application>()
+        val index = conversations.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val conversation = conversations[index]
+        val threadId = conversation.threadId
+        if (threadId == null) {
+            actionNotice = "Send a message first, then mute this conversation."
+            return
+        }
+        val muted = ThreadPrefs.toggleMute(app, threadId)
+        mutedThreadIds = ThreadPrefs.mutedThreadIds(app)
+        if (muted) NotificationHelper.cancel(app, threadId)
+        actionNotice = if (muted) "Notifications muted for this conversation." else "Notifications unmuted."
+    }
+
+    fun isConversationMuted(conversation: Conversation): Boolean =
+        conversation.threadId?.let { it in mutedThreadIds } ?: false
 
     /** Reloads real SMS from the Telephony provider on a background thread. */
     fun refreshInbox() {
@@ -367,6 +675,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             outcome.onSuccess {
+                learnAsync(current.address, ShieldFeedback.ENGAGED, trimmed)
                 TelephonyEvents.notifyChanged()
             }.onFailure { error ->
                 val failedIndex = conversations.indexOfFirst { conversation ->
@@ -384,6 +693,72 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return true
+    }
+
+    /**
+     * Retries a failed outgoing message. The failed provider row is removed before
+     * queueing a fresh send so the thread does not show duplicates.
+     */
+    fun retryMessage(messageId: String) {
+        val id = activeConversationId ?: return
+        val app = getApplication<Application>()
+        val index = conversations.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val current = conversations[index]
+        val message = current.messages.lastOrNull { it.id == messageId } ?: return
+        if (!message.isOutgoing || message.status != DeliveryState.FAILED) return
+        if (!smsReady) {
+            actionNotice = "Set Tela as your default SMS app and allow SMS permissions first."
+            return
+        }
+        conversations[index] = current.copy(
+            messages = current.messages.map {
+                if (it.id == messageId) it.copy(status = DeliveryState.SENDING) else it
+            },
+        )
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    messageId.removePrefix("sms-").toLongOrNull()
+                        ?.takeIf { messageId.startsWith("sms-") && it > 0L }
+                        ?.let { runCatching { TelephonyRepository.deleteMessage(app, it) } }
+                    TelephonyRepository.sendSms(
+                        context = app,
+                        address = current.address,
+                        body = message.body,
+                        existingThreadId = current.threadId,
+                        requestedSubscriptionId = current.subscriptionId,
+                    )
+                }
+            }
+            outcome.onSuccess {
+                learnAsync(current.address, ShieldFeedback.ENGAGED, message.body)
+                TelephonyEvents.notifyChanged()
+            }.onFailure { error ->
+                val failedIndex = conversations.indexOfFirst { it.id == id }
+                if (failedIndex >= 0) {
+                    val conversation = conversations[failedIndex]
+                    conversations[failedIndex] = conversation.copy(
+                        messages = conversation.messages.map {
+                            if (it.id == messageId) it.copy(status = DeliveryState.FAILED) else it
+                        },
+                    )
+                }
+                actionNotice = error.message ?: "Could not resend this SMS."
+            }
+        }
+    }
+
+    private fun learnAsync(address: String, feedback: ShieldFeedback, body: String?) {
+        if (address.isBlank()) return
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                ShieldLearning.recordFeedback(app, address, feedback, body)
+                val stats = ShieldLearning.stats(app)
+                withContext(Dispatchers.Main) { shieldStats = stats }
+            }
+        }
     }
 
     fun startConversation(name: String, address: String, draftBody: String? = null): String {
@@ -432,6 +807,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val current = conversations[index]
         if (current.address.isNotBlank()) {
             SenderOverrides.trust(app, current.address)
+            val latestBody = current.messages.lastOrNull { !it.isOutgoing }?.body
+            runCatching {
+                ShieldLearning.recordFeedback(app, current.address, ShieldFeedback.TRUSTED, latestBody)
+                shieldStats = ShieldLearning.stats(app)
+            }
             trustedSenderCount = SenderOverrides.trustedCount(app)
             blockedSenderCount = SenderOverrides.blockedCount(app)
         }
@@ -468,6 +848,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val conversation = conversations[index]
         if (conversation.address.isNotBlank()) {
             SenderOverrides.block(app, conversation.address)
+            val latestBody = conversation.messages.lastOrNull { !it.isOutgoing }?.body
+            runCatching {
+                ShieldLearning.recordFeedback(app, conversation.address, ShieldFeedback.BLOCKED, latestBody)
+                shieldStats = ShieldLearning.stats(app)
+            }
             blockedSenderCount = SenderOverrides.blockedCount(app)
             trustedSenderCount = SenderOverrides.trustedCount(app)
         }
@@ -491,12 +876,13 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Clean Slate: permanently deletes all SMS/MMS from Android's Telephony store,
-     * optionally saving a plain JSON backup snapshot first. If the backup fails,
+     * optionally saving an AES-256-GCM encrypted backup first. If the backup fails,
      * nothing is deleted. Callback runs on the main thread.
      */
     fun cleanSlate(
         scope: CleanSlateScope,
         backupFirst: Boolean,
+        backupPassphrase: String? = null,
         onResult: (CleanSlateResult) -> Unit,
     ) {
         val app = getApplication<Application>()
@@ -521,7 +907,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             val outcome = withContext(Dispatchers.IO) {
                 var backupFile: File? = null
                 if (backupFirst) {
-                    val backup = runCatching { writeBackupSnapshot(snapshot) }
+                    val backup = runCatching { writeBackupSnapshot(snapshot, backupPassphrase) }
                     backupFile = backup.getOrNull()
                     if (backupFile == null) {
                         return@withContext CleanSlateResult(
@@ -534,41 +920,70 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                val deleted = runCatching { TelephonyRepository.deleteAllMessages(app) }
-                if (deleted.isFailure) {
+                val deletion = runCatching {
+                    when (scope) {
+                        CleanSlateScope.ALL_CONVERSATIONS, CleanSlateScope.RESET_APP -> {
+                            val rows = TelephonyRepository.deleteAllMessages(app)
+                            CategoryDeleteResult(
+                                messagesDeleted = rows,
+                                conversationsAffected = conversationCount,
+                            )
+                        }
+                        CleanSlateScope.OTP_MESSAGES -> TelephonyRepository.deleteIncomingByCategory(
+                            context = app,
+                            categories = setOf(TelaCategory.OTP),
+                            shieldEnabled = shieldEnabled,
+                        )
+                        CleanSlateScope.SPAM_AND_OFFERS -> TelephonyRepository.deleteIncomingByCategory(
+                            context = app,
+                            categories = setOf(TelaCategory.SPAM, TelaCategory.FRAUD, TelaCategory.PROMOTIONS),
+                            shieldEnabled = shieldEnabled,
+                        )
+                    }
+                }
+                if (deletion.isFailure) {
                     return@withContext CleanSlateResult(
                         success = false,
                         backupSaved = backupFile != null,
                         backupFileName = backupFile?.name,
                         conversationsDeleted = 0,
                         messagesDeleted = 0,
-                        error = deleted.exceptionOrNull()?.message ?: "Android did not allow deleting messages.",
+                        error = deletion.exceptionOrNull()?.message ?: "Android did not allow deleting messages.",
                     )
                 }
+                val deleted = deletion.getOrThrow()
                 CleanSlateResult(
                     success = true,
                     backupSaved = backupFile != null,
                     backupFileName = backupFile?.name,
-                    conversationsDeleted = conversationCount,
-                    messagesDeleted = messageCount,
+                    conversationsDeleted = deleted.conversationsAffected,
+                    messagesDeleted = deleted.messagesDeleted,
                 )
             }
             if (outcome.backupSaved) lastBackupLabel = outcome.backupFileName
             if (outcome.success) {
-                conversations.clear()
-                activeConversationId = null
                 NotificationHelper.cancelAll(app)
                 when (scope) {
-                    CleanSlateScope.ALL_CONVERSATIONS -> selectedTab = TelaTab.SETTINGS
+                    CleanSlateScope.ALL_CONVERSATIONS -> {
+                        conversations.clear()
+                        activeConversationId = null
+                        selectedTab = TelaTab.SETTINGS
+                    }
                     CleanSlateScope.RESET_APP -> {
+                        conversations.clear()
+                        activeConversationId = null
                         resetSettingsToDefaults()
                         SenderOverrides.clear(app)
+                        SecureStore.clear(app)
+                        prefs.edit().clear().apply()
                         blockedSenderCount = 0
                         trustedSenderCount = 0
-                        prefs.edit().clear().apply()
+                        mutedThreadIds = emptySet()
+                        shieldStats = ShieldLearning.stats(app)
                         hasOnboarded = false
                         selectedTab = TelaTab.MESSAGES
                     }
+                    CleanSlateScope.OTP_MESSAGES, CleanSlateScope.SPAM_AND_OFFERS -> refreshInbox()
                 }
             }
             onResult(outcome)
@@ -581,55 +996,120 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         hideOtpOnLockScreen = true
         hideNotificationContent = true
         autoDownloadUpdates = true
+        appLockEnabled = false
+        isLocked = false
+        unlockError = null
+        autoLockMinutes = 0
+        lastBackgroundAt = 0L
+        autoDeleteOtpMinutes = 0
+        quietHoursEnabled = false
+        quietStartHour = 22
+        quietEndHour = 7
         updateJob?.cancel()
         updateState = UpdateState.Idle
         autoUpdateCheckStarted = false
     }
 
-    private fun writeBackupSnapshot(snapshot: List<Conversation>): File {
+    private fun writeBackupSnapshot(snapshot: List<Conversation>, passphrase: String?): File {
         val app = getApplication<Application>()
-        val dir = File(app.filesDir, "backups").apply { mkdirs() }
+        val dir = BackupCodec.backupsDir(app).apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val file = File(dir, "tela-backup-$stamp.json")
+        val file = File(dir, "tela-backup-$stamp.tela")
 
-        val root = JSONObject()
-        root.put("app", "Tela")
-        root.put("format", "plain-json")
-        root.put("note", "Plain JSON backup in app-private storage. Encryption is planned with Tela Vault.")
-        root.put("createdAtEpochMs", System.currentTimeMillis())
-        val threads = JSONArray()
-        snapshot.forEach { conversation ->
-            val thread = JSONObject()
-            thread.put("id", conversation.id)
-            thread.put("name", conversation.name)
-            thread.put("address", conversation.address)
-            thread.put("category", conversation.category.name)
-            thread.put("simLabel", conversation.simLabel)
-            thread.put("threadId", conversation.threadId ?: JSONObject.NULL)
-            val messages = JSONArray()
-            conversation.messages.forEach { message ->
-                val item = JSONObject()
-                item.put("id", message.id)
-                item.put("body", message.body)
-                item.put("timeLabel", message.timeLabel)
-                item.put("isOutgoing", message.isOutgoing)
-                item.put("category", message.category.name)
-                item.put("status", message.status.name)
-                if (message.timestamp > 0L) item.put("timestamp", message.timestamp)
-                if (message.flagReason != null) item.put("flagReason", message.flagReason)
-                messages.put(item)
+        val encryptedBackup = snapshot
+            .filter { it.threadId != null }
+            .map { conversation ->
+                BackupConversation(
+                    name = conversation.name,
+                    address = conversation.address,
+                    simLabel = conversation.simLabel,
+                    messages = conversation.messages.map { message ->
+                        BackupMessage(
+                            body = message.body,
+                            isOutgoing = message.isOutgoing,
+                            timestamp = message.timestamp,
+                            category = message.category.name,
+                            flagReason = message.flagReason,
+                        )
+                    },
+                )
             }
-            thread.put("messages", messages)
-            threads.put(thread)
+        val payload = BackupFormat.encodePayload(encryptedBackup)
+        val envelope = if (!passphrase.isNullOrEmpty()) {
+            BackupCodec.sealWithPassphrase(payload, passphrase.toCharArray())
+        } else {
+            BackupCodec.sealWithDeviceKey(app, payload)
         }
-        root.put("conversations", threads)
         try {
-            file.writeText(root.toString(2))
+            file.writeText(envelope)
         } catch (error: Exception) {
             runCatching { file.delete() }
             throw error
         }
+        runCatching { BackupCodec.deleteLegacyPlaintextBackups(app) }
         return file
+    }
+
+    /** True when the newest backup needs a passphrase rather than this device's key. */
+    fun latestBackupNeedsPassphrase(): Boolean = runCatching {
+        val file = BackupCodec.latestBackupFile(getApplication()) ?: return false
+        BackupCodec.needsPassphrase(file.readText())
+    }.getOrDefault(false)
+
+    /** Restores messages from the newest encrypted Clean Slate backup. */
+    fun restoreLatestBackup(
+        passphrase: String? = null,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val app = getApplication<Application>()
+        if (!smsReady) {
+            onResult(false, "Set Tela as your default SMS app and allow SMS permissions before restoring.")
+            return
+        }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = BackupCodec.latestBackupFile(app)
+                        ?: throw IllegalStateException("No encrypted backup was found in Tela's app storage.")
+                    val raw = file.readText()
+                    val payload = if (BackupCodec.needsPassphrase(raw)) {
+                        if (passphrase.isNullOrEmpty()) {
+                            throw IllegalArgumentException("This backup is protected with a passphrase.")
+                        }
+                        try {
+                            BackupCodec.openWithPassphrase(raw, passphrase.toCharArray())
+                        } catch (error: Exception) {
+                            throw IllegalArgumentException("Incorrect passphrase or the backup was tampered with.", error)
+                        }
+                    } else {
+                        BackupCodec.openWithDeviceKey(app, raw)
+                    }
+                    val conversations = BackupFormat.decode(payload)
+                    if (conversations.isEmpty()) {
+                        throw IllegalStateException("The backup has no messages to restore.")
+                    }
+                    TelephonyRepository.restoreConversations(app, conversations) to file.name
+                }
+            }
+            outcome.onSuccess { (result, name) ->
+                if (result.messagesRestored > 0) {
+                    TelephonyEvents.notifyChanged()
+                    val skipped = if (result.duplicatesSkipped > 0) {
+                        " (${result.duplicatesSkipped} already present skipped)"
+                    } else {
+                        ""
+                    }
+                    onResult(true, "Restored ${result.messagesRestored} messages from $name$skipped.")
+                } else {
+                    onResult(
+                        true,
+                        "Every message in $name is already in your inbox (${result.duplicatesSkipped} skipped).",
+                    )
+                }
+            }.onFailure { error ->
+                onResult(false, error.message ?: "Could not restore the backup.")
+            }
+        }
     }
 
     private fun handleIntentRequest(request: TelaIntentRequest) {
@@ -682,7 +1162,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun categoryCounts(): Map<TelaCategory, Int> =
         TelaCategory.entries.associateWith { category -> conversations.count { it.category == category } }
 
-    // ---- GitHub Releases updater ----
+    // ---- Signed update channel ----
 
     fun updateAutoDownloadSetting(enabled: Boolean) {
         autoDownloadUpdates = enabled
@@ -690,9 +1170,10 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Called once per app process after onboarding. When automatic updates are enabled
-     * this checks GitHub silently, downloads a newer compatible APK and leaves it ready
-     * for Android's install confirmation. Errors stay invisible until the user asks.
+     * Called after onboarding and when the app resumes after a while. When automatic
+     * updates are enabled this checks the update channel silently, downloads a newer
+     * compatible APK and leaves it ready for Android's install confirmation. Errors
+     * stay invisible until the user asks.
      */
     fun autoCheckForUpdates() {
         if (autoUpdateCheckStarted) return
@@ -752,6 +1233,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startUpdateCheck(silent: Boolean, autoDownload: Boolean) {
         updateJob?.cancel()
+        prefs.edit().putLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
         updateJob = viewModelScope.launch {
             if (!silent) updateState = UpdateState.Checking
             val app = getApplication<Application>()
@@ -763,7 +1245,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 updateState = if (silent) {
                     UpdateState.Idle
                 } else {
-                    UpdateState.Failed(result.exceptionOrNull()?.message ?: "Could not reach GitHub.")
+                    UpdateState.Failed(result.exceptionOrNull()?.message ?: "Could not reach the update service.")
                 }
                 return@launch
             }
@@ -774,7 +1256,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     UpdateState.UpToDate(
                         currentVersion = currentVersion,
                         latestTag = null,
-                        message = "No GitHub releases have been published yet. The first release will appear here.",
+                        message = "No updates have been published yet. New builds will appear here.",
                     )
                 }
                 return@launch
@@ -840,5 +1322,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         } catch (error: Exception) {
             updateState = UpdateState.Failed(error.message ?: "The update could not be downloaded.")
         }
+    }
+
+    companion object {
+        private const val MAX_UNLOCK_ATTEMPTS = 5
+        private const val UNLOCK_LOCKOUT_MS = 30_000L
+        private const val AUTO_UPDATE_RECHECK_MS = 6 * 60 * 60 * 1000L
     }
 }

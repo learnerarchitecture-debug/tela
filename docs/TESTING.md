@@ -18,6 +18,15 @@ What is covered:
 
 - **ShieldEngineTest** — fraud, OTP, delivery codes, bank alerts, spam, promotions,
   personal messages and DLT-style header detection.
+- **AdaptiveShieldTest** — adaptive-profile encode/decode round-trips, feedback-driven
+  sender/token weight changes, hard-fraud signals overriding learned trust, and
+  classification shifts from Trust/Block feedback.
+- **IndiaSignalsTest** — link-risk analysis (shortened, raw IP, punycode, risky TLD,
+  HTTP, APK), DLT header parsing with brand hints, SMS encoder math (GSM-7 vs Unicode,
+  multipart boundaries) and quiet-hours ranges.
+- **SecurityHelpersTest** — PIN hashing/verification, backup passphrase crypto
+  (round-trip, wrong passphrase, tamper detection), backup format v2 + legacy decode,
+  backup envelope parsing, draft/thread-preference helpers.
 - **UpdateManagerTest** — semantic version ordering (including pre-releases, numeric
   identifiers, debug suffix and build metadata), APK channel selection, JSON parsing
   (including JSON `null` digest handling), compatibility notes, highest-release
@@ -40,8 +49,8 @@ cellular network; ideally test on a second device or with a trusted number you c
 > Debug builds use `app.tela.sms.debug`, so they can sit beside a release install, but
 > they cannot update a production-signed release in place. Clean Slate **permanently
 > deletes real messages** from the Telephony provider — test on a device you can afford
-> to clean, and back up first if needed (backups are plain unencrypted JSON in app-private
-> storage).
+> to clean, and back up first if needed (backups are encrypted `.tela` files in
+> app-private storage).
 
 ### Google Play Protect blocks the sideloaded APK
 
@@ -117,44 +126,83 @@ sideload dialog.
 - [ ] Attachment tap explains that MMS is not supported; an incoming MMS triggers only
       the honest MMS-not-supported notification (no download).
 
-### Shield tab and Settings
+### Shield tab, adaptive learning and Settings
 
-- [ ] Shield tab shows category counts, flagged threads and reporting guidance
-      (1930, cybercrime.gov.in, Chakshu / Sanchar Saathi).
+- [ ] Shield tab shows category counts, flagged threads, reporting guidance
+      (1930, cybercrime.gov.in, Chakshu / Sanchar Saathi) and a "Report SMS to 1909"
+      action.
+- [ ] Shield tab shows adaptive-learning stats (trusted / blocked / replied senders,
+      learned word weights). Trust a sender, then confirm the stats update.
+- [ ] **Reset learned behaviour** clears the adaptive profile and refreshes counts.
 - [ ] Settings cards render without clipping in light and dark themes.
 - [ ] Developer credit reads exactly "Developed by Ayush Gupta."
 - [ ] Theme chips switch the app theme; Shield and notification toggles persist across
       relaunch (Shield scanning changes classification after refresh).
 
+### App lock and sender management
+
+- [ ] **Enable app lock:** choose a 4–6 digit PIN, confirm it, and relaunch — Tela shows
+      the lock screen and hides the inbox until unlocked.
+- [ ] Wrong PIN shows remaining attempts; 5 wrong attempts trigger a 30-second lockout.
+- [ ] **Device screen lock** (when the phone has one) unlocks via Android's credential UI.
+- [ ] Screenshots and the recents preview are blocked while app lock is enabled.
+- [ ] **Auto-lock:** set Instant / 1 / 5 / 15 min, background the app, return after the
+      delay, and confirm it relocks.
+- [ ] **Change PIN** verifies the current PIN; **Turn off** verifies the current PIN.
+- [ ] **Manage senders:** blocked senders can be unblocked and trusted senders removed;
+      counts update and the inbox refreshes.
+
+### Tela Flow
+
+- [ ] **Encrypted drafts:** type a draft, leave the thread, reopen it — the draft is
+      restored (stored encrypted, debounced).
+- [ ] **OTP auto-delete:** set 5/15/30/60 min, receive an OTP, and confirm it is removed
+      from the inbox after the interval (alarms can be delayed by Doze; reopening Tela
+      also sweeps expired OTPs).
+- [ ] **Quiet hours:** enable and set start/end hours; notifications are silenced in
+      range (messages still saved) and trusted senders still alert.
+- [ ] **Pin / mute:** from the conversation menu, pin and mute a thread; pinned threads
+      sort first and muted threads stay silent.
+- [ ] **Retry:** a failed send shows "Not sent • Retry"; tapping it resends.
+- [ ] **Parts counter:** long messages show encoding, character count and SMS parts in the
+      composer.
+
 ### Clean Slate
 
 - [ ] Clean Slate: deleting all conversations requires typing `DELETE`; cancel does
-      nothing; backup-first writes a plain JSON file to app-private storage and reports
-      its name; turning backup off deletes without a backup.
+      nothing; backup-first writes an encrypted `.tela` file to app-private storage and
+      reports its name; turning backup off deletes without a backup.
+- [ ] Optional **passphrase** protection encrypts the backup with PBKDF2 + AES-256-GCM;
+      restoring a passphrase-protected backup prompts for the passphrase and rejects a
+      wrong one.
+- [ ] **Restore latest backup** re-imports messages, skipping duplicates already in the
+      inbox.
+- [ ] Selective scopes (**Delete OTP messages**, **Delete spam & promotions**) remove only
+      the matching categories and leave the rest intact.
 - [ ] Deletion is permanent in the Telephony provider (check another SMS app or the
       system's SMS store after restoring Tela's role); there is no undo.
 - [ ] With backup-first on and storage unavailable/failing, nothing is deleted and an
       error is shown.
 - [ ] Reset app clears onboarding/settings/overrides and returns to onboarding; system
       role assignment is controlled by Android and may remain set.
-- [ ] **Do not put real sensitive message content in backups** unless you accept that
-      they are plain unencrypted JSON in app-private storage.
+- [ ] Legacy plain `.json` backups from older builds are removed on upgrade.
 
-### GitHub updater
+### Updates
 
-Prerequisite: a release must exist on
-[`learnerarchitecture-debug/tela`](https://github.com/learnerarchitecture-debug/tela/releases).
+Prerequisite: a release must exist on the project's release channel.
 
 - [ ] **No releases:** with an empty Releases page, **Check for updates** shows a
-      friendly "no releases yet" message rather than an error.
+      friendly "no updates have been published yet" message rather than an error.
 - [ ] **Manual check:** with an older installed version, **Check for updates** finds the
       newest non-draft release (including pre-releases).
 - [ ] **Debug build:** the release card appears, explains that this debug build cannot
       install the production-signed APK because the package/signing key differs, and
-      offers **View release on GitHub** instead of an install button.
+      offers **View release page** instead of an install button.
 - [ ] **Release build, automatic updates on:** on app launch after onboarding, the
       update checks and downloads automatically over HTTPS, ending at **Ready to
       install**.
+- [ ] **Periodic recheck:** with the app left open/backgrounded for more than 6 hours and
+      unlocked, resuming checks the channel again automatically.
 - [ ] **Install permission:** tapping **Install update** opens the system "install
       unknown apps" screen when needed, then Android's package installer.
 - [ ] **Confirmation:** Android asks for confirmation; cancelling leaves the installed
@@ -165,11 +213,14 @@ Prerequisite: a release must exist on
       **Try again**; an automatic launch check leaves the updater idle.
 - [ ] **Storage:** downloaded APKs live under app-private `files/updates/`; no other app
       data is exposed by the FileProvider.
+- [ ] **Wording:** the update card never names the hosting platform (uses "signed update
+      channel" and "View release page").
 
 ### Regression checks
 
 - [ ] `testDebugUnitTest`, `lintDebug` and `assembleDebug` pass locally.
 - [ ] The release workflow successfully produces `tela-<tag>-release.apk` for a test tag
       (see [RELEASING.md](RELEASING.md)).
-- [ ] README and in-app copy do not claim MMS, encryption or app-lock enforcement that is
-      not implemented yet.
+- [ ] README and in-app copy do not claim MMS support, a trained ML model or backup
+      export/import that is not implemented yet, and do describe the encryption, app
+      lock and adaptive Shield that are implemented.

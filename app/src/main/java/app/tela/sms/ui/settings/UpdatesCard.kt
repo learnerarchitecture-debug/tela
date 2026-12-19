@@ -50,7 +50,7 @@ import app.tela.sms.updates.UpdateState
 import java.util.Locale
 
 /**
- * GitHub Releases update card for Settings.
+ * Signed update channel card for Settings.
  *
  * The card only reflects [TelaViewModel.updateState]; all network, download and
  * install work happens in the ViewModel/UpdateManager. Android's package installer
@@ -67,7 +67,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
     val pillContent: Color
     when (state) {
         UpdateState.Idle -> {
-            pillText = "GitHub"
+            pillText = "Ready"
             pillContainer = scheme.surfaceContainerHigh
             pillContent = scheme.onSurfaceVariant
         }
@@ -129,9 +129,8 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
         when (state) {
             UpdateState.Idle -> {
                 Text(
-                    text = "Tela checks github.com/${UpdateManager.REPO_OWNER}/${UpdateManager.REPO_NAME} " +
-                        "for newer signed APKs, downloads them over HTTPS and hands them to Android's " +
-                        "installer. You always confirm the install.",
+                    text = "Tela checks its signed update channel for newer builds, downloads them " +
+                        "over HTTPS and hands them to Android's installer. You always confirm the install.",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     lineHeight = 18.sp,
@@ -163,7 +162,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                         strokeWidth = 2.dp,
                     )
                     Text(
-                        text = "Checking GitHub Releases…",
+                        text = "Checking for updates…",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -227,7 +226,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                         onClick = { openUrl(context, state.release.htmlUrl) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("View release on GitHub")
+                        Text("View release page")
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
@@ -241,7 +240,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Text("View release on GitHub")
+                        Text("View release page")
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
@@ -387,14 +386,14 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
         ToggleRow(
             icon = Icons.Rounded.CloudDownload,
             title = "Automatic updates",
-            subtitle = "Check GitHub on launch and download newer builds. Android still asks before installing.",
+            subtitle = "Check on launch and every 6 hours, then download newer builds. Android still asks before installing.",
             checked = viewModel.autoDownloadUpdates,
             onCheckedChange = viewModel::updateAutoDownloadSetting,
         )
         if (BuildConfig.DEBUG) {
             Spacer(modifier = Modifier.height(8.dp))
             CardNote(
-                "Debug build: GitHub release APKs are production-signed, so this build can check " +
+                "Debug build: release APKs are production-signed, so this build can check " +
                     "for and inspect releases but cannot install them in place.",
             )
         }
@@ -407,7 +406,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
             Spacer(modifier = Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${UpdateManager.REPO_OWNER}/${UpdateManager.REPO_NAME}",
+                    text = "Tela open source",
                     style = MaterialTheme.typography.titleSmall,
                     color = scheme.onSurface,
                     maxLines = 1,
@@ -415,7 +414,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Open alpha source • GPL-3.0 planned from v1.1",
+                    text = "Source code • GPL-3.0 planned from v1.1",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -436,7 +435,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Releases are built by the repository's GitHub Actions workflow.",
+                text = "Release builds are produced by the project's automated release workflow.",
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),

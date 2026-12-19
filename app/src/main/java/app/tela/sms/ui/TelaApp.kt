@@ -3,6 +3,7 @@ package app.tela.sms.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -32,6 +33,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -44,13 +46,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.tela.sms.data.TelaTab
 import app.tela.sms.ui.chat.ConversationScreen
 import app.tela.sms.ui.inbox.InboxScreen
 import app.tela.sms.ui.launch.TelaLaunchScreen
 import app.tela.sms.ui.onboarding.OnboardingScreen
+import app.tela.sms.ui.security.AppLockScreen
 import app.tela.sms.ui.settings.SettingsScreen
 import app.tela.sms.ui.shield.ShieldScreen
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
@@ -69,6 +75,15 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
         onPauseOrDispose { }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.onAppBackground()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     TelaTheme(themeMode = viewModel.themeMode) {
         val darkTheme = LocalTelaDarkTheme.current
         val view = LocalView.current
@@ -82,15 +97,26 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
             controller.isAppearanceLightNavigationBars = !lightIcons
         }
 
+        // App lock: block screenshots/recents previews and obscured-window taps while locked.
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            if (viewModel.appLockEnabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            window.decorView.filterTouchesWhenObscured = viewModel.appLockEnabled || viewModel.isLocked
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background),
         ) {
-            if (viewModel.hasOnboarded) {
-                TelaMain(viewModel)
-            } else {
-                OnboardingScreen(onFinish = viewModel::completeOnboarding)
+            when {
+                !viewModel.hasOnboarded -> OnboardingScreen(onFinish = viewModel::completeOnboarding)
+                viewModel.isLocked -> AppLockScreen(viewModel)
+                else -> TelaMain(viewModel)
             }
 
             // Launch overlay fades out to reveal onboarding or the inbox.
@@ -136,6 +162,12 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     onDraftPrefillConsumed = viewModel::consumePendingDraft,
                     notice = viewModel.actionNotice,
                     onNoticeShown = viewModel::clearActionNotice,
+                    initialDraft = viewModel.savedDraft(conversation.address),
+                    onDraftChanged = { draft -> viewModel.saveDraft(conversation.address, draft) },
+                    onRetryMessage = viewModel::retryMessage,
+                    onTogglePin = { viewModel.togglePinConversation(conversation.id) },
+                    onToggleMute = { viewModel.toggleMuteConversation(conversation.id) },
+                    isMuted = viewModel.isConversationMuted(conversation),
                 )
             }
         } else {

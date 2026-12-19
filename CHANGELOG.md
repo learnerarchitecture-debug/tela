@@ -8,11 +8,74 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 
 ### Added
 
-- Public preview repository at `learnerarchitecture-debug/tela`.
 - Documentation set: updater guide, releasing guide, architecture, testing checklist,
   roadmap, contributing, security policy and release notes.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
+
+## [0.3.0-alpha01] — 2026-12-19
+
+Hardening release: security, adaptive Shield, Flow automation and a cleaner updater.
+Real SMS from 0.2 keeps working exactly the same.
+
+### Added
+
+- **Tela Vault encryption (`SecureStore`)**: Android Keystore AES-256-GCM encrypted
+  storage for blocked/trusted senders, per-sender drafts, thread pin/mute preferences,
+  the Shield learning profile and the app-lock PIN hash/salt. Legacy plaintext sender
+  prefs from 0.1/0.2 are migrated once and cleared.
+- **App lock**: 4–6 digit PIN stored as a salted PBKDF2-HMAC-SHA256 hash, 5-attempt
+  lockout with 30 s cooldown, auto-lock after leaving Tela (instant/1/5/15 min),
+  optional Android device screen-lock unlock, `FLAG_SECURE` screenshot/recents blocking
+  while enabled and tapjacking protection (`filterTouchesWhenObscured`) always on.
+- **Adaptive Shield learning**: bounded on-device sender counters and token weights
+  learned from Trust / Not spam / Block / reply / send behaviour, stored encrypted in
+  `SecureStore`, with plain-English adjustment reasons and a "Reset learned behaviour"
+  control. Hard fraud signals (shortened links, APK links, OTP-sharing requests) still
+  override learned trust.
+- **Shield signal upgrades**: `LinkRiskAnalyzer` (shortened links, raw-IP hosts,
+  punycode, risky TLDs, HTTP, `.apk`), `DltHeaderParser` (DLT prefixes, entity codes
+  and brand hints), expanded India scam/spam/promotion rules and a doorstep-delivery
+  exception so "share OTP with the delivery agent" from a registered header stays
+  transactional.
+- **Tela Flow**: encrypted per-sender drafts (debounced, survives restarts), OTP
+  auto-delete after 5/15/30/60 min via alarms with catch-up on app open, quiet hours
+  with a trusted-sender override, conversation pin/mute, retry for failed sends, and a
+  composer SMS encoding/parts counter (GSM-7 vs Unicode).
+- **Notification quick actions**: Mark read, Delete and (for flagged messages) Not
+  spam, handled by a non-exported `NotificationActionReceiver`.
+- **Sender management**: Settings dialog to review, unblock or remove trust.
+- **Encrypted Clean Slate**: AES-256-GCM `.tela` backups using the device Keystore key
+  by default or an optional PBKDF2 passphrase; legacy `.json` backups are deleted on
+  upgrade; new OTP-only and spam/fraud/promotions-only scopes; restore from the latest
+  backup with duplicate skipping.
+- **Updater refinements**: neutral update wording without the hosting platform name,
+  and a 6-hour periodic recheck on resume when unlocked.
+- **Tests**: 33 new unit tests (adaptive Shield, link/DLT signals, SMS encoder, quiet
+  hours, PIN hashing, backup crypto/format/codec, draft/thread helpers) for 62 total.
+
+### Changed
+
+- Settings Security card now shows real app-lock controls and encryption status; Flow
+  card shows OTP cleanup and quiet hours; Shield tab shows adaptive-learning stats.
+- `SenderOverrides`, `ThreadPrefs`, `DraftStore` and `ShieldLearning` moved from plain
+  SharedPreferences to encrypted `SecureStore`.
+
+### Known limitations
+
+- MMS download, viewing and sending are **not implemented**; incoming MMS only shows a
+  notification, and MMS is deleted by Clean Slate.
+- App lock protects the Tela UI only; it does not encrypt Android's system Telephony
+  store, and forgetting the PIN requires clearing app data.
+- Backups are device-bound by default; passphrase backups can only be restored inside
+  Tela's app-private storage (no export/import UI yet).
+- OTP auto-delete uses inexact alarms and can be delayed by Doze; it catches up when
+  Tela next opens.
+- Adaptive Shield is bounded statistical learning, not a trained ML model.
+- Delivery reports are kept in process memory; after a restart outgoing messages show
+  as Sent.
+- No open-source license file yet; GPL-3.0 is planned from v1.1.
+- Debug builds can check updates but cannot install production-signed release APKs.
 
 ## [0.2.0-alpha01] — 2026-12-19
 
@@ -114,6 +177,7 @@ First runnable preview slice. **Not a working SMS app yet.**
 - No open-source license file yet; GPL-3.0 is planned from v1.1.
 - Debug builds can check updates but cannot install production-signed release APKs.
 
-[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v0.2.0-alpha01...HEAD
+[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v0.3.0-alpha01...HEAD
+[0.3.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha01
 [0.2.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.2.0-alpha01
 [0.1.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.1.0-alpha01

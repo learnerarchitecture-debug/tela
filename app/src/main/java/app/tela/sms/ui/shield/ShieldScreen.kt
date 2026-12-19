@@ -122,6 +122,10 @@ fun ShieldScreen(
             CategoryBreakdown(counts = counts, totalConversations = conversations.size)
         }
 
+        item(key = "adaptive") {
+            AdaptiveLearningCard(viewModel = viewModel)
+        }
+
         item(key = "flagged-title") {
             SectionTitle(
                 title = "Needs your attention",
@@ -491,6 +495,11 @@ private val decisionRules = listOf(
         title = "OTP guardrails",
         body = "Codes get their own category and any request to share an OTP is treated as fraud.",
     ),
+    DecisionRule(
+        icon = Icons.Rounded.Shield,
+        title = "Adaptive learning",
+        body = "Your Trust / Not spam / Block choices and replies tune bounded sender and word weights on this phone.",
+    ),
 )
 
 @Composable
@@ -546,8 +555,10 @@ private fun HowShieldDecides() {
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Text(
-                    text = "Tela Shield classifies incoming SMS on this phone with a deterministic rule engine. " +
-                        "A compact ML model for ambiguous messages is planned. Message text never leaves your phone.",
+                    text = "Tela Shield classifies every incoming SMS on this phone using explainable rules plus a " +
+                        "bounded adaptive profile built from your Trust, Not spam, Block and reply behaviour. Hard fraud " +
+                        "signals such as OTP requests, APK links and shortened links still win over learned trust. " +
+                        "The profile is encrypted on-device, stores no full message bodies, and nothing is uploaded.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp),
@@ -579,7 +590,7 @@ private fun FraudReportingCard() {
             Text(
                 text = "If money has already left your account or you shared an OTP, act fast: call the " +
                     "national cyber-fraud helpline 1930 and file a complaint at cybercrime.gov.in. " +
-                    "You can also report fraudulent SMS on Chakshu (Sanchar Saathi).",
+                    "You can also report junk SMS by forwarding it to 1909 or on Chakshu (Sanchar Saathi).",
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 18.sp,
             )
@@ -604,6 +615,113 @@ private fun FraudReportingCard() {
                     Text("cybercrime.gov.in")
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { uriHandler.openUri("sms:1909") }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Call,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Report SMS to 1909")
+                }
+                TextButton(onClick = { uriHandler.openUri("https://sancharsaathi.gov.in") }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Sanchar Saathi")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdaptiveLearningCard(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    val stats = viewModel.shieldStats
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Shield learns from your choices",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "When you trust a sender, mark spam as Not spam or block a sender, Shield updates a small " +
+                    "encrypted profile on this phone: sender counters and word weights, never full message bodies. " +
+                    "Future classifications adjust and say why in plain English.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LearnStat(stats.trustedSenders.toString(), "Trusted", Modifier.weight(1f))
+                LearnStat(stats.blockedSenders.toString(), "Blocked", Modifier.weight(1f))
+                LearnStat(stats.engagedSenders.toString(), "Replied", Modifier.weight(1f))
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (stats.totalSignals == 0) {
+                    "No learned signals yet — ${stats.learnedTokens} word weights stored. Trust, block or reply to teach Shield."
+                } else {
+                    "${stats.learnedTokens} word weights learned locally. Hard fraud signals still override learned trust."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+            if (stats.totalSignals > 0) {
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(
+                    onClick = { viewModel.resetShieldLearning() },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "Reset learned behaviour",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LearnStat(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

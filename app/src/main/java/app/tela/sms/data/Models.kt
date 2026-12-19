@@ -92,6 +92,14 @@ enum class CleanSlateScope(val label: String, val description: String) {
         "Delete all conversations",
         "Removes every conversation and message from the inbox.",
     ),
+    OTP_MESSAGES(
+        "Delete OTP messages",
+        "Removes verification-code SMS from every conversation.",
+    ),
+    SPAM_AND_OFFERS(
+        "Delete spam & promotions",
+        "Removes messages Shield classifies as spam, fraud or promotional.",
+    ),
     RESET_APP(
         "Reset app",
         "Removes the inbox, returns settings to defaults and shows onboarding again.",

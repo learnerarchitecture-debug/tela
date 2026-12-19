@@ -5,7 +5,17 @@ object TelaPrefs {
     const val NAME = "tela_prefs"
     const val KEY_ONBOARDED = "onboarded_v1"
     const val KEY_AUTO_DOWNLOAD_UPDATES = "auto_download_updates"
+    const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
     const val KEY_SHIELD_ENABLED = "shield_enabled"
     const val KEY_HIDE_OTP_LOCK = "hide_otp_on_lock_screen"
     const val KEY_HIDE_PREVIEW = "hide_notification_content"
+
+    // Tela Flow automation
+    const val KEY_AUTO_DELETE_OTP_MINUTES = "flow_auto_delete_otp_minutes"
+    const val KEY_QUIET_HOURS_ENABLED = "flow_quiet_hours_enabled"
+    const val KEY_QUIET_START_HOUR = "flow_quiet_start_hour"
+    const val KEY_QUIET_END_HOUR = "flow_quiet_end_hour"
+
+    // App lock
+    const val KEY_AUTO_LOCK_MINUTES = "app_lock_auto_minutes"
 }

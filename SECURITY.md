@@ -2,9 +2,9 @@
 
 ## Supported versions
 
-Tela is currently an **alpha build** (`0.2.0-alpha01`) with real SMS support. There is no
-production or stable release yet. Security fixes are applied to the `main` branch and the
-latest published pre-release.
+Tela is currently an **alpha build** (`0.3.0-alpha01`) with real SMS support, on-device
+encryption and an adaptive Shield. There is no production or stable release yet.
+Security fixes are applied to the `main` branch and the latest published pre-release.
 
 ## Reporting a vulnerability
 
@@ -29,9 +29,27 @@ program.
 
 What the app does today:
 
-- **Updater transport:** GitHub Releases API and asset downloads are HTTPS-only; the
+- **Local encryption (Tela Vault):** blocked/trusted sender lists, per-sender drafts,
+  thread pin/mute preferences, the Shield learning profile and the app-lock PIN hash/salt
+  are encrypted at rest with an Android Keystore AES-256-GCM key via `SecureStore`. The
+  key never leaves Keystore and is not exported.
+- **App lock:** PINs are stored as salted PBKDF2-HMAC-SHA256 hashes (120k iterations).
+  Five wrong attempts trigger a 30-second lockout; auto-lock can fire instantly or after
+  1/5/15 minutes in the background. While lock is enabled, `FLAG_SECURE` blocks
+  screenshots and recents previews; `filterTouchesWhenObscured` mitigates tapjacking at
+  all times. An optional unlock delegates to Android's own device-credential screen.
+- **Encrypted backups:** Clean Slate backups are AES-256-GCM `.tela` envelopes. By
+  default they use a device-bound Keystore key (`DeviceKeyCrypto`); an optional
+  passphrase mode uses PBKDF2-HMAC-SHA256 (120k iterations) + random salt. Legacy
+  plain-JSON backups from 0.1/0.2 are deleted on upgrade. Backups stay in
+  `files/backups/` with no export/import UI yet.
+- **Adaptive Shield learning:** the on-device profile stores bounded per-sender counters
+  and token weights derived from the user's Trust / Not spam / Block / reply behaviour —
+  never full message bodies, never uploaded. Learnable adjustments are capped, and hard
+  fraud signals (OTP-sharing requests, APK/shortened links) always outrank learned trust.
+- **Updater transport:** the update channel API and asset downloads are HTTPS-only; the
   updater refuses non-HTTPS URLs and redirects. The manifest disables cleartext traffic.
-- **Update integrity:** optional SHA-256 verification of GitHub's release asset digest;
+- **Update integrity:** optional SHA-256 verification of the release asset digest;
   Android's package installer independently enforces package name and signing-certificate
   matching before updating an installed app.
 - **Install confirmation:** Tela never installs an APK silently. It opens Android's
@@ -43,27 +61,28 @@ What the app does today:
   runtime permissions. Message text is not uploaded by Tela.
 - **Notifications:** incoming SMS notifications respect Tela's hide-preview and OTP
   lock-screen masking preferences (subject to Android's notification permission and
-  channel settings).
-- **Local overrides:** blocked/trusted sender lists live in app-private SharedPreferences.
-- **Backups:** Clean Slate backups are **plain unencrypted JSON** in app-private storage
-  (`files/backups/`), written only when the user leaves backup-first enabled.
+  channel settings), and quick actions (Mark read / Delete / Not spam) run through a
+  non-exported receiver.
 
 What is **not** implemented or enforced yet (do not rely on it):
 
 - MMS download, viewing or sending; the WAP-push receiver only posts a notification.
-- App lock (biometric/PIN) enforcement.
-- Tela Vault encrypted storage or encrypted backups.
-- Certificate pinning for GitHub API hosts.
-- A compact ML classifier (the deterministic rule engine is the only classifier).
+- Encryption of Android's system Telephony store — messages themselves are not covered
+  by Tela Vault; app lock protects the Tela UI, not the provider database.
+- Backup export/import across devices from the UI (passphrase backups are device-portable
+  in principle but the import flow is not built yet).
+- Certificate pinning for the update channel's API hosts.
+- A trained compact ML classifier (deterministic rules plus bounded adaptive learning
+  are the only classifiers).
 
 ## Out of scope
 
-- Issues in Android itself, GitHub, carrier networks, or third-party apps.
+- Issues in Android itself, the hosting platform, carrier networks, or third-party apps.
 - Social engineering or physical access attacks against an unlocked device.
 - Reports that only restate the known alpha limitations listed above.
 
 ## Safe testing
 
 Only test on devices you own or have explicit permission to use. Clean Slate backups
-contain plaintext SMS content in app-private storage; do not share backups or use shared
-devices for sensitive messages.
+contain SMS content; although they are encrypted at rest, keep them private and avoid
+shared devices for sensitive messages.

@@ -20,14 +20,14 @@ test it.
 | --- | --- |
 | `app/src/main/java/app/tela/sms/updates/UpdateManager.kt` | GitHub API request, release parsing, semantic version comparison, APK channel matching, HTTPS download, digest check, FileProvider install intent |
 | `app/src/main/java/app/tela/sms/ui/TelaViewModel.kt` | `UpdateState` state machine, silent launch check, manual check, auto-download, install permission flow |
-| `app/src/main/java/app/tela/sms/ui/settings/UpdatesCard.kt` | Settings UI for every updater state, automatic-updates toggle, release notes, repository links |
+| `app/src/main/java/app/tela/sms/ui/settings/UpdatesCard.kt` | Settings UI for every updater state, automatic-updates toggle, release notes, repository links. The UI uses neutral wording ("signed update channel", "View release page") without naming the hosting platform |
 | `app/src/main/AndroidManifest.xml` | `INTERNET`, `REQUEST_INSTALL_PACKAGES`, FileProvider declaration |
 | `app/src/main/res/xml/file_paths.xml` | Restricts the FileProvider to `files/updates/` |
 | `app/src/test/java/app/tela/sms/updates/UpdateManagerTest.kt` | Version ordering, release parsing, channel compatibility tests |
 
 ## Update flow
 
-1. **Trigger** — once per app process after onboarding when *Automatic updates* is on, or when the user taps **Check for updates** in Settings.
+1. **Trigger** — once per app process after onboarding when *Automatic updates* is on, again on a later app resume when more than 6 hours have passed since the last successful check (and Tela is unlocked/onboarded), or when the user taps **Check for updates** in Settings.
 2. **Fetch** — `UpdateManager` requests the newest 20 releases from GitHub over HTTPS. Draft releases are skipped; pre-releases are included, so alpha and beta builds use the same channel.
 3. **Select** — every release is parsed, APK assets are chosen for the running build channel, and the highest semantic version is selected. GitHub's ordering is not trusted for version priority.
 4. **Compare** — `compareVersions(current, latest)` compares numeric components first and then pre-release identifiers using SemVer rules. A `-debug` suffix and `+build` metadata are ignored. A final release is newer than any pre-release with the same core version.
@@ -123,7 +123,9 @@ each runner would generate a different debug signing key.
 The **Automatic updates** toggle is stored in `SharedPreferences` under
 `auto_download_updates` (default `true`). When off, launch performs no automatic check
 and a manual check leaves a newer release in `Available` so the user can choose to
-download it.
+download it. When on, Tela also rechecks automatically after 6 hours on a later app
+resume (recorded via `last_update_check_ms`), as long as onboarding is complete and the
+app is unlocked.
 
 ## Security properties
 
@@ -147,8 +149,8 @@ download it.
 - Checks happen on app launch and on demand; there is no background job while Tela is
   closed.
 - Unauthenticated GitHub API requests are limited to 60 per hour per IP. Tela makes at
-  most one automatic request per process, and surfaces the rate-limit error for manual
-  checks.
+  most one automatic request per process plus a 6-hour-interval resume recheck, and
+  surfaces the rate-limit error for manual checks.
 - There are no delta/patched updates; each release downloads a full APK.
 - If the release signing key changes, Android blocks the update and users must
   uninstall/reinstall manually. Back up the keystore securely.
@@ -159,7 +161,7 @@ download it.
 ## Manual test plan
 
 1. With no releases published, open **Settings → Updates & source** and tap **Check for
-   updates**. Expect "No GitHub releases have been published yet".
+   updates**. Expect "No updates have been published yet. New builds will appear here."
 2. Publish a release with a tag newer than the installed build. On a debug build, expect
    the release card with the "debug build cannot install" note and a **View release**
    button.

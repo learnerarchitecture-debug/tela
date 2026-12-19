@@ -11,6 +11,7 @@ flowchart TD
     MA["MainActivity"] --> ROOT["TelaRoot (TelaApp.kt)"]
     ROOT --> LAUNCH["TelaLaunchScreen"]
     ROOT --> ONB["OnboardingScreen"]
+    ROOT --> LOCK["AppLockScreen"]
     ROOT --> MAIN["TelaMain / MainTabs"]
     MAIN --> INBOX["InboxScreen + SMS setup card"]
     MAIN --> CHAT["ConversationScreen"]
@@ -26,16 +27,24 @@ flowchart TD
     VM --> REPO["TelephonyRepository"]
     REPO --> SMS["Android Telephony provider (content://sms, content://mms)"]
     REPO --> SEND["SmsManager"]
-    VM --> SHIELDENG["ShieldEngine"]
-    VM --> OVERRIDES["SenderOverrides (app-private prefs)"]
-    VM --> BACKUP["Clean Slate JSON backup"]
+    VM --> SHIELDENG["ShieldEngine + AdaptiveShieldProfile"]
+    VM --> OVERRIDES["SenderOverrides / DraftStore / ThreadPrefs / ShieldLearning"]
+    OVERRIDES --> VAULT["SecureStore (Keystore AES-256-GCM)"]
+    VM --> BACKUP["Clean Slate encrypted .tela backup"]
+    BACKUP --> VAULT
+    VM --> FLOW["FlowAutomation (OTP alarms, catch-up)"]
+    VM --> LOCKSTORE["AppLockStore (PBKDF2 PIN hash)"]
+    LOCKSTORE --> VAULT
     VM --> UPD["UpdateManager"]
-    UPD --> GH["GitHub Releases API (HTTPS)"]
+    UPD --> GH["Signed update channel API (HTTPS)"]
     UPD --> FP["FileProvider → Android installer"]
     RCV["SmsDeliverReceiver / MmsWapPushReceiver / SmsStatusReceiver"] --> REPO
     RCV --> NOTIF["NotificationHelper"]
     RCV --> EVENTS["TelephonyEvents"] --> VM
     RCV --> TRACK["SmsDeliveryTracker"] --> REPO
+    RCV --> FLOW
+    ACTIONS["NotificationActionReceiver / OtpCleanupReceiver"] --> REPO
+    ACTIONS --> EVENTS
     MA --> ROUTER["TelaIntentRouter"] --> VM
 
     classDef brand fill:#292EA6,color:#ffffff,stroke:#101A4E,stroke-width:2px;
@@ -43,50 +52,71 @@ flowchart TD
     classDef signal fill:#2FE3C8,color:#04302B,stroke:#10948E,stroke-width:2px;
     classDef saffron fill:#FF9A3D,color:#2E1700,stroke:#A6530A,stroke-width:2px;
     classDef ink fill:#101A4E,color:#ffffff,stroke:#090F2E,stroke-width:2px;
-    class MA,ROOT,VM ink;
+    class MA,ROOT,VM,LOCK ink;
     class MAIN,INBOX,CHAT,SHIELD,SETTINGS,UPDATES brand;
     class UPD,FP,REPO,SEND teal;
-    class GH,BACKUP,SMS signal;
-    class LAUNCH,ONB,SHIELDENG,RCV,NOTIF,ROUTER,EVENTS,TRACK,OVERRIDES saffron;
+    class GH,BACKUP,SMS,VAULT signal;
+    class LAUNCH,ONB,SHIELDENG,RCV,NOTIF,ROUTER,EVENTS,TRACK,OVERRIDES,FLOW,LOCKSTORE,ACTIONS saffron;
 ```
 
 ## Package map
 
 ```text
 app.tela.sms
-├── MainActivity.kt              splash, edge-to-edge, intent routing, sets TelaRoot
+├── MainActivity.kt              splash, edge-to-edge, tapjacking filter, intent routing, sets TelaRoot
 ├── data/
 │   ├── Models.kt                Conversation, Message, TelaCategory, DeliveryState, ThemeMode, CleanSlate*
-│   └── ShieldEngine.kt          deterministic on-device classifier + explanation signals
+│   ├── ShieldEngine.kt          on-device classifier (rules + adaptive profile) + explanation signals
+│   ├── AdaptiveShield.kt        bounded sender/token learning profile (encode/decode, feedback)
+│   ├── LinkRiskAnalyzer.kt      shortened/raw-IP/punycode/TLD/APK link risk scoring
+│   ├── DltHeader.kt             DLT header parsing, entity codes and brand hints
+│   └── SmsEncoder.kt            GSM-7 vs Unicode encoding analysis and parts/segment math
+├── security/
+│   ├── SecureStore.kt           Android Keystore AES-256-GCM encrypted key/value storage
+│   ├── DeviceKeyCrypto.kt       device-bound AES-256-GCM for backups (Keystore key)
+│   ├── BackupCrypto.kt          PBKDF2 + AES-256-GCM passphrase backup encryption
+│   ├── BackupCodec.kt           .tela envelope (device/passphrase scopes) + legacy cleanup
+│   ├── BackupFormat.kt          backup payload encode/decode (v2 + legacy plain-json)
+│   ├── PinHasher.kt             salted PBKDF2-HMAC-SHA256 PIN hashing
+│   └── AppLockStore.kt          PIN hash/salt persistence via SecureStore
 ├── telephony/
 │   ├── TelephonyPermissions.kt  default-SMS role checks, runtime permissions, default subscription
-│   ├── TelephonyRepository.kt   provider read/insert/send/mark-read/delete, contacts, SIM labels
+│   ├── TelephonyRepository.kt   provider read/insert/send/mark-read/delete/restore, contacts, SIM labels
 │   ├── TelephonyEvents.kt       process-local change signal + intent router (sms: links, share, notifications)
 │   ├── TelephonyFormatting.kt   thread/message/date time formatting
-│   ├── SenderOverrides.kt       local blocked/trusted sender preferences
+│   ├── SenderOverrides.kt       encrypted blocked/trusted sender lists (legacy migration)
+│   ├── DraftStore.kt            encrypted per-sender drafts (debounced by the ViewModel)
+│   ├── ThreadPrefs.kt           encrypted thread pin/mute preferences
+│   ├── ShieldLearning.kt        encrypted adaptive-profile persistence + stats
+│   ├── FlowAutomation.kt        OTP deletion alarms and app-open catch-up cleanup
+│   ├── QuietHours.kt            quiet-hours logic (overnight ranges) + hour formatting
 │   ├── SmsDeliveryTracker.kt    in-process multipart sent/delivery state
 │   ├── SmsDeliverReceiver.kt    SMS_DELIVER: insert incoming SMS, notify, trigger refresh
 │   ├── SmsStatusReceiver.kt     sent/delivery report PendingIntent receiver
 │   ├── MmsWapPushReceiver.kt    WAP_PUSH_DELIVER: honest MMS-not-supported notification
+│   ├── NotificationActionReceiver.kt  Mark read / Delete / Not spam quick actions
+│   ├── OtpCleanupReceiver.kt    deletes an OTP row after the Flow interval
 │   ├── RespondViaMessageService.kt  handles quick-reply RESPOND_VIA_MESSAGE intents
-│   ├── NotificationHelper.kt    channels, hide-preview and OTP lock-screen masking
+│   ├── NotificationHelper.kt    channels, hide-preview, OTP masking and quick actions
 │   └── TelaPrefs.kt             shared preference names/keys
 ├── ui/
-│   ├── TelaApp.kt               root composition, launch overlay, tab shell, conversation navigation
-│   ├── TelaViewModel.kt         state holder: setup status, inbox, send/receive, Shield, Clean Slate, updater
+│   ├── TelaApp.kt               root composition, launch overlay, lock branch, tab shell, conversation nav
+│   ├── TelaViewModel.kt         state holder: setup, inbox, send/receive, lock, Flow, Shield, Clean Slate, updater
 │   ├── SmsSetup.kt              default-SMS-role and permission launchers + setup card
 │   ├── theme/                   brand palette, light/dark Material 3 schemes, typography
 │   ├── components/              Tela logo paths, shared pills/avatars/category badges
 │   ├── launch/                  Compose launch animation and wordmark
 │   ├── onboarding/              first-run pager and developer credit
 │   ├── inbox/                   conversation list, search/filter, new-message dialog
-│   ├── chat/                    thread bubbles, delivery ticks, safety banner, composer
-│   ├── shield/                  Shield dashboard and reporting guidance
+│   ├── chat/                    thread bubbles, delivery ticks, safety banner, composer, pin/mute menu
+│   ├── shield/                  Shield dashboard, adaptive-learning stats, reporting guidance
+│   ├── security/
+│   │   └── AppLockScreen.kt     PIN unlock + optional device screen-lock path
 │   └── settings/
-│       ├── SettingsScreen.kt    cards, status, persisted toggles, Clean Slate dialog
-│       └── UpdatesCard.kt       GitHub Releases updater UI and state rendering
+│       ├── SettingsScreen.kt    cards, security/Flow controls, sender manager, Clean Slate dialog
+│       └── UpdatesCard.kt       signed update channel UI and state rendering (neutral wording)
 └── updates/
-    └── UpdateManager.kt         GitHub API, semver comparison, APK download, digest, installer intent
+    └── UpdateManager.kt         update channel API, semver comparison, APK download, digest, installer intent
 ```
 
 ## State and data flow
@@ -112,14 +142,26 @@ app.tela.sms
   the provider row to `SENT`/`FAILED` and `SmsDeliveryTracker` records multipart sent and
   delivery receipts for the current process. `sendSms` never sends without the default
   SMS role and core permissions.
-- Clean Slate deletes all rows from `content://sms` and attempts `content://mms`. When
-  backup-first is chosen, a plain JSON snapshot is written to
-  `filesDir/backups/tela-backup-<stamp>.json` **before** deleting; if writing fails,
-  nothing is deleted. There is no recycle bin and no undo. App reset also clears Tela's
-  preferences, including onboarding and local sender overrides.
-- `ShieldEngine.classify(...)` is a pure Kotlin rule engine returning a category plus
-  explanation strings. It is covered by JVM unit tests, along with formatting, sender-key
-  normalization and the delivery tracker.
+- Clean Slate deletes rows from `content://sms` (and attempts `content://mms`) for the
+  chosen scope: all conversations, OTP-only, spam/fraud/promotions-only, or full app
+  reset. When backup-first is chosen, an AES-256-GCM encrypted `.tela` envelope is
+  written to `filesDir/backups/tela-backup-<stamp>.tela` **before** deleting; if writing
+  fails, nothing is deleted. Backups use the device Keystore key by default or an
+  optional PBKDF2 passphrase. Restore reads the newest backup and skips messages whose
+  normalized signature (sender, timestamp, direction, body) already exists. There is no
+  recycle bin and no undo. App reset also clears Tela's preferences and encrypted stores.
+- `ShieldEngine.classify(...)` is a pure Kotlin function returning a category plus
+  explanation strings. It combines deterministic India-specific rules with an optional
+  `AdaptiveShieldProfile` (bounded sender/token bias learned from user feedback). It is
+  covered by JVM unit tests, along with adaptive-profile encode/decode and feedback
+  effects, formatting, sender-key normalization and the delivery tracker.
+- App lock state (`appLockEnabled`, `isLocked`, `autoLockMinutes`) lives in the
+  ViewModel; `AppLockStore` keeps only the salted PBKDF2 PIN hash in `SecureStore`. The
+  root composition swaps in `AppLockScreen` while locked and toggles `FLAG_SECURE` /
+  `filterTouchesWhenObscured` accordingly.
+- Tela Flow (`FlowAutomation`, `OtpCleanupReceiver`, `QuietHours`) runs on-device: OTP
+  rows are scheduled for deletion with inexact alarms and re-swept on app resume;
+  quiet hours suppress notifications (not storage) except for trusted senders.
 
 ## Updater architecture
 
@@ -128,7 +170,8 @@ app.tela.sms
 - `UpdateState` models Idle, Checking, UpToDate, Available, Downloading, ReadyToInstall
   and Failed. `UpdatesCard` renders each state with explicit actions.
 - Launch auto-check runs once per process after onboarding when the automatic-updates
-  preference is on. Manual checks are always available.
+  preference is on, and again on a later resume once 6 hours have passed. Manual checks
+  are always available.
 - Downloaded APKs live in `filesDir/updates/` and are exposed to the installer only
   through a FileProvider whose XML paths allow just that subdirectory.
 - `REQUEST_INSTALL_PACKAGES` and the per-app "install unknown apps" user toggle are
@@ -142,20 +185,22 @@ See [UPDATES.md](UPDATES.md) for the full flow and security notes, and
 | Area | Current implementation | Planned |
 | --- | --- | --- |
 | SMS/MMS data | `TelephonyRepository` reads/writes `content://sms`; Clean Slate also clears `content://mms` | Full MMS read/store/download/view pipeline |
-| Sending | `SmsManager` real send, multipart, SIM selection where available | Persisted delivery-report state across restarts |
-| Incoming SMS | `SMS_DELIVER` receiver, provider insert, notifications | MMS WAP push decoding/download |
+| Sending | `SmsManager` real send, multipart, SIM selection, retry failed | Persisted delivery-report state across restarts |
+| Incoming SMS | `SMS_DELIVER` receiver, provider insert, notifications, quick actions | MMS WAP push decoding/download |
 | Default SMS role | `RoleManager.ROLE_SMS` / `ACTION_CHANGE_DEFAULT` setup card and permission flow | — |
-| Block/trust | Local Tela preferences; blocked SMS dropped on arrival | Manage/unblock UI, system-level integration |
-| App lock | Not enforced; Settings says Planned | Biometric/PIN gate enforced on launch/resume |
-| Storage encryption | Settings/overrides in private prefs; backups plain JSON | Tela Vault encrypted storage and encrypted backups |
-| Classifier | Deterministic `ShieldEngine` rules | Same API backed by a compact on-device ML model |
-| Updates | Implemented | Maintained; optional periodic background checks may be added later |
+| Block/trust | Encrypted `SenderOverrides`; blocked SMS dropped on arrival; Manage senders UI | System-level integration |
+| App lock | PIN + optional device screen lock, lockout, auto-lock, `FLAG_SECURE` | Biometric (fingerprint/face) unlock via `androidx.biometric` |
+| Storage encryption | `SecureStore` AES-256-GCM for app data; encrypted `.tela` backups; legacy plaintext removed | Backup export/import across devices |
+| Classifier | `ShieldEngine` rules + bounded adaptive profile (explainable, local) | Same API backed by a compact trained on-device ML model |
+| Updates | Implemented with neutral UI wording and 6h resume recheck | Maintained; optional certificate pinning |
 
 ## Testing strategy
 
-- **JVM unit tests** (`testDebugUnitTest`): Shield classification rules, updater version
-  comparison/release parsing, sender-key normalization, SMS time formatting and
-  multipart delivery-state transitions.
+- **JVM unit tests** (`testDebugUnitTest`): Shield classification rules and adaptive
+  learning effects, updater version comparison/release parsing, sender-key
+  normalization, SMS time formatting, multipart delivery-state transitions, link/DLT
+  signal parsing, SMS encoder math, quiet hours, PIN hashing, and backup
+  crypto/format/codec round-trips.
 - **Lint** (`lintDebug`): Android manifest, resources, permission/API checks, accessibility.
 - **Manual device checks** (`docs/TESTING.md`): real default-SMS role, permissions, inbox,
   sending, incoming SMS/notifications, Clean Slate and the updater install flow with a

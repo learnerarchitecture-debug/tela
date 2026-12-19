@@ -1,12 +1,13 @@
 package app.tela.sms.data
 
 /**
- * Tela Shield — on-device rule engine.
+ * Tela Shield — on-device classifier.
  *
- * This is the deterministic first stage of the classifier described in the plan:
- * it runs locally, needs no network, and produces an explainable verdict. A compact
- * on-device ML model will be added behind the same ShieldEngine API for ambiguous
- * messages in a later milestone. Nothing in this class uploads or logs message text.
+ * Deterministic rules inspect the sender header and message text locally and
+ * produce an explainable verdict. On top of the fixed Indian scam/spam signals,
+ * the engine uses an encrypted, on-device [AdaptiveShieldProfile] built from the
+ * user's own Trust / Block / reply choices. Nothing in this class uploads or logs
+ * message text, and learned signals are bounded so hard fraud signals still win.
  */
 data class ShieldVerdict(
     val category: TelaCategory,
@@ -20,12 +21,6 @@ object ShieldEngine {
     private const val FRAUD_THRESHOLD = 50
     private const val SPAM_THRESHOLD = 35
 
-    private val urlRegex = Regex("""https?://[^\s]+""", RegexOption.IGNORE_CASE)
-    private val shortLinkRegex = Regex(
-        """https?://(?:bit\.ly|tinyurl\.com|t\.co|rb\.gy|is\.gd|shorturl\.at|cutt\.ly|bit\.do|ow\.ly|goo\.gl)/\S+""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val apkLinkRegex = Regex("""https?://\S+\.apk\b|install\s+(?:this\s+)?apk""", RegexOption.IGNORE_CASE)
     private val otpCodeRegex = Regex("""\b\d{4,8}\b""")
     private val otpCueRegex = Regex(
         """\botp\b|one[\s-]?time\s+password|verification\s+code|login\s+code|authentication\s+code|valid\s+for\s+\d+\s*(?:min|minute)""",
@@ -36,46 +31,112 @@ object ShieldEngine {
         RegexOption.IGNORE_CASE,
     )
     private val dltHeaderRegex = Regex("""^(?:[A-Z]{2}-)?[A-Z0-9]{4,12}(?:-[PSTG])?$""")
-    private val promoHeaderRegex = Regex("""^(?:AD|AX|BX|BX-|AD-).*""", RegexOption.IGNORE_CASE)
+
+    // Hard fraud signals cannot be talked down by learned trust unless the sender
+    // is explicitly marked trusted in SenderOverrides.
+    private val hardFraudSignals = setOf(
+        "share otp", "share the otp", "otp with", "share otp code", "cvv", "upi pin",
+        "share upi pin", "apk", "share screen", "screen sharing", "anydesk", "teamviewer",
+        "quick support", "digital arrest", "kyc update", "kyc expired", "kyc expiry",
+    )
 
     private val fraudSignals: List<Pair<String, Int>> = listOf(
+        // KYC / account-block scams
+        "kyc update" to 24,
+        "kyc expired" to 24,
+        "kyc expiry" to 24,
+        "update your kyc" to 24,
         "kyc" to 22,
+        "sim will be blocked" to 24,
+        "sim card blocked" to 24,
+        "sim blocked" to 20,
+        "account will be blocked" to 22,
         "disconnected" to 22,
         "disconnection" to 22,
         "electricity bill" to 22,
         "power will be" to 18,
+        "power cut" to 12,
+        "bijli" to 12,
+        "gas subsidy" to 14,
+        "pm kisan" to 12,
+        "pension" to 8,
+        // Impersonation / digital arrest
         "digital arrest" to 30,
+        "enforcement directorate" to 22,
         "customs" to 18,
         "seized" to 18,
+        "drugs" to 15,
+        "cbi" to 15,
+        "arrest" to 15,
+        "police complaint" to 18,
+        "fir filed" to 16,
+        "warrant" to 16,
+        "court notice" to 14,
+        "income tax" to 12,
+        "courier" to 8,
+        "parcel" to 8,
+        "army" to 8,
+        // Credential / OTP theft
         "share otp" to 30,
         "share the otp" to 30,
+        "share otp code" to 30,
         "otp with" to 20,
+        "share upi pin" to 30,
+        "upi pin" to 20,
+        "enter upi pin" to 28,
         "pin" to 12,
         "cvv" to 18,
+        "card details" to 18,
+        "share screen" to 28,
+        "screen sharing" to 28,
+        "anydesk" to 28,
+        "teamviewer" to 28,
+        "quick support" to 24,
+        // Urgency
         "urgent" to 12,
         "immediately" to 12,
         "today" to 8,
         "blocked" to 10,
         "suspend" to 12,
+        "expires today" to 14,
+        // Money / job / investment scams
         "refund" to 10,
+        "tax refund" to 16,
+        "gst refund" to 16,
+        "e-challan" to 18,
+        "challan" to 10,
         "processing fee" to 25,
         "loan approved" to 20,
+        "instant loan" to 16,
         "part-time job" to 22,
         "part time job" to 22,
         "work from home" to 14,
+        "earn from home" to 18,
+        "daily income" to 18,
+        "prepaid task" to 22,
+        "online task" to 18,
+        "complete tasks" to 18,
+        "like and subscribe" to 18,
+        "telegram" to 12,
         "guaranteed returns" to 25,
+        "double your money" to 28,
         "investment" to 12,
+        "trading" to 10,
+        "forex" to 14,
+        "crypto" to 14,
+        "usdt" to 20,
         "stock tips" to 18,
         "ipo allotment" to 18,
         "lottery" to 25,
         "prize money" to 22,
+        "kbc" to 18,
         "gift card" to 14,
+        "scan qr" to 22,
+        "qr code" to 14,
+        "sextortion" to 25,
+        "morphed" to 18,
         "apk" to 22,
-        "cbi" to 15,
-        "arrest" to 15,
-        "courier" to 8,
-        "parcel" to 8,
-        "army" to 8,
+        "army officer" to 16,
     )
 
     private val spamSignals: List<Pair<String, Int>> = listOf(
@@ -114,17 +175,25 @@ object ShieldEngine {
 
     fun isPromotionalHeader(sender: String): Boolean {
         val trimmed = sender.trim().uppercase()
-        return trimmed.startsWith("AD-") || trimmed.startsWith("AD") && trimmed.length <= 8
+        if (DltHeaderParser.parse(trimmed)?.kind == DltHeaderKind.PROMOTIONAL) return true
+        return trimmed.startsWith("AD-") || (trimmed.startsWith("AD") && trimmed.length <= 8)
     }
 
-    fun classify(sender: String, body: String, isContact: Boolean = false): ShieldVerdict {
+    fun classify(
+        sender: String,
+        body: String,
+        isContact: Boolean = false,
+        adaptive: AdaptiveShieldProfile = AdaptiveShieldProfile.EMPTY,
+    ): ShieldVerdict {
         val text = body.lowercase()
-        val urls = urlRegex.findAll(body).map { it.value }.toList()
         val reasons = mutableListOf<String>()
         var fraudScore = 0
 
         val headerSender = isLikelyHeader(sender)
         val unknownSender = !isContact && !headerSender
+        val promoHeader = isPromotionalHeader(sender)
+        val linkReport = LinkRiskAnalyzer.analyze(body)
+        val adaptiveAdjustment = adaptive.adjustmentFor(sender, body)
 
         // Doorstep delivery codes are a normal India pattern: "share OTP with the delivery
         // agent at your door" from a registered header is transactional, not OTP theft.
@@ -147,15 +216,14 @@ object ShieldEngine {
         if (effectiveFraud.isNotEmpty()) {
             reasons += fraudReasons(effectiveFraud.map { it.first })
         }
-        if (shortLinkRegex.containsMatchIn(body)) {
-            fraudScore += 26
-            reasons += "Shortened link"
+        if (linkReport.score > 0) {
+            fraudScore += linkReport.score
+            reasons += linkReport.reasons
         }
-        if (apkLinkRegex.containsMatchIn(body)) {
-            fraudScore += 28
-            reasons += "APK install link"
-        }
-        if (urls.isNotEmpty() && effectiveFraud.any { it.first in setOf("kyc", "kyc update", "disconnected", "disconnection", "electricity bill", "refund", "loan approved") }) {
+        if (linkReport.urls.isNotEmpty() && effectiveFraud.any {
+                it.first in setOf("kyc", "kyc update", "disconnected", "disconnection", "electricity bill", "refund", "loan approved")
+            }
+        ) {
             fraudScore += 12
         }
         if (unknownSender) {
@@ -166,13 +234,24 @@ object ShieldEngine {
             fraudScore += 20
         }
 
-        if (fraudScore >= FRAUD_THRESHOLD) {
-            val ordered = (listOf("Shortened link", "APK install link", "Unknown sender") + reasons)
-                .filter { it in reasons }
-                .distinct()
+        val hardFraud = linkReport.score >= 20 || effectiveFraud.any { it.first in hardFraudSignals }
+        val adaptiveDelta = when {
+            adaptiveAdjustment.total > 0 -> adaptiveAdjustment.total
+            hardFraud -> 0
+            else -> adaptiveAdjustment.total
+        }
+        val effectiveFraudScore = (fraudScore + adaptiveDelta).coerceAtLeast(0)
+        if (adaptiveDelta > 0 && adaptiveAdjustment.positiveReasons.isNotEmpty()) {
+            reasons += adaptiveAdjustment.positiveReasons
+        }
+
+        if (effectiveFraudScore >= FRAUD_THRESHOLD) {
+            val ordered = (
+                listOf("Shortened link", "APK install link", "Unknown sender") + reasons
+                ).filter { it in reasons }.distinct()
             return ShieldVerdict(
                 category = TelaCategory.FRAUD,
-                confidence = (0.72f + fraudScore / 300f).coerceAtMost(0.98f),
+                confidence = (0.72f + effectiveFraudScore / 300f).coerceAtMost(0.98f),
                 reasons = ordered.take(4),
                 isFlagged = true,
             )
@@ -191,22 +270,22 @@ object ShieldEngine {
             return ShieldVerdict(
                 category = TelaCategory.TRANSACTIONS,
                 confidence = 0.93f,
-                reasons = listOf("Transactional update").ifEmpty { listOf("Account or service update") },
+                reasons = listOf("Transactional update"),
                 isFlagged = false,
             )
         }
 
         // 3) OTP / verification codes.
         if (otpCueRegex.containsMatchIn(body) && otpCodeRegex.containsMatchIn(body)) {
-            val reasons = buildList {
+            val otpReasons = buildList {
                 add("One-time code detected")
                 if (otpGuardrailRegex.containsMatchIn(body)) add("Never-share reminder")
-                if (headerSender) add("Verified-style sender header")
+                if (headerSender) add("DLT-style sender header")
             }
             return ShieldVerdict(
                 category = TelaCategory.OTP,
                 confidence = 0.97f,
-                reasons = reasons,
+                reasons = otpReasons,
                 isFlagged = false,
             )
         }
@@ -214,35 +293,40 @@ object ShieldEngine {
         // 4) Spam — unsolicited prizes, freebies and high-pressure bulk offers.
         val matchedSpam = spamSignals.filter { text.contains(it.first) }
         var spamScore = matchedSpam.sumOf { it.second }
-        if (isPromotionalHeader(sender)) spamScore += 14
-        if (matchedSpam.isNotEmpty() && spamScore >= SPAM_THRESHOLD) {
-            val spamReasons = buildList {
-                if (matchedSpam.any { it.first in setOf("won", "winner", "congratulations", "cash prize", "lottery", "lucky draw") }) {
-                    add("Prize or winner claim")
+        if (promoHeader) spamScore += 14
+        if (matchedSpam.isNotEmpty() || promoHeader) {
+            val spamDelta = adaptiveAdjustment.total
+            val effectiveSpamScore = (spamScore + spamDelta).coerceAtLeast(0)
+            if (effectiveSpamScore >= SPAM_THRESHOLD) {
+                val spamReasons = buildList {
+                    if (matchedSpam.any { it.first in setOf("won", "winner", "congratulations", "cash prize", "lottery", "lucky draw") }) {
+                        add("Prize or winner claim")
+                    }
+                    if (matchedSpam.any { it.first in setOf("free", "recharge", "dth", "gift", "claim") }) {
+                        add("Freebie or recharge bait")
+                    }
+                    if (matchedSpam.any { it.first in setOf("reply yes", "act now", "limited offer") }) {
+                        add("Pressure to respond")
+                    }
+                    if (promoHeader) add("Bulk promotional header")
+                    if (spamDelta > 0) addAll(adaptiveAdjustment.positiveReasons)
                 }
-                if (matchedSpam.any { it.first in setOf("free", "recharge", "dth", "gift", "claim") }) {
-                    add("Freebie or recharge bait")
-                }
-                if (matchedSpam.any { it.first in setOf("reply yes", "act now", "limited offer") }) {
-                    add("Pressure to respond")
-                }
-                if (isPromotionalHeader(sender)) add("Bulk promotional header")
+                return ShieldVerdict(
+                    category = TelaCategory.SPAM,
+                    confidence = (0.7f + effectiveSpamScore / 200f).coerceAtMost(0.96f),
+                    reasons = spamReasons.distinct().take(4),
+                    isFlagged = true,
+                )
             }
-            return ShieldVerdict(
-                category = TelaCategory.SPAM,
-                confidence = (0.7f + spamScore / 200f).coerceAtMost(0.96f),
-                reasons = spamReasons.distinct().take(4),
-                isFlagged = true,
-            )
         }
 
         // 5) Promotional / marketing messages.
         val matchedPromo = promotionSignals.filter { text.contains(it) }
-        if (matchedPromo.isNotEmpty() || isPromotionalHeader(sender)) {
+        if (matchedPromo.isNotEmpty() || promoHeader) {
             val promoReasons = buildList {
                 add("Promotional language")
-                if (isPromotionalHeader(sender)) add("Promotional sender header")
-                if (urls.isNotEmpty() && !shortLinkRegex.containsMatchIn(body)) add("Direct offer link")
+                if (promoHeader) add("Promotional sender header")
+                if (linkReport.urls.isNotEmpty() && "Shortened link" !in linkReport.reasons) add("Direct offer link")
             }
             return ShieldVerdict(
                 category = TelaCategory.PROMOTIONS,
@@ -263,24 +347,62 @@ object ShieldEngine {
 
     private fun fraudReasons(signals: List<String>): List<String> {
         val out = mutableListOf<String>()
-        if (signals.any { it in setOf("kyc") }) out += "KYC update request"
-        if (signals.any { it in setOf("disconnected", "disconnection", "electricity bill", "power will be") }) {
-            out += "Disconnection threat"
+        if (signals.any { it in setOf("kyc", "kyc update", "kyc expired", "kyc expiry", "update your kyc") }) out += "KYC update request"
+        if (signals.any {
+                it in setOf(
+                    "disconnected", "disconnection", "electricity bill", "power will be",
+                    "power cut", "bijli", "gas subsidy", "pm kisan", "pension",
+                    "sim will be blocked", "sim card blocked", "sim blocked", "account will be blocked",
+                )
+            }
+        ) {
+            out += "Disconnection or block threat"
         }
-        if (signals.any { it in setOf("share otp", "share the otp", "otp with", "pin", "cvv") }) {
+        if (signals.any {
+                it in setOf(
+                    "share otp", "share the otp", "share otp code", "otp with", "share upi pin",
+                    "upi pin", "enter upi pin", "pin", "cvv", "card details",
+                )
+            }
+        ) {
             out += "Asks for OTP / PIN"
         }
-        if (signals.any { it in setOf("urgent", "immediately", "today", "blocked", "suspend") }) {
+        if (signals.any { it in setOf("urgent", "immediately", "today", "blocked", "suspend", "expires today") }) {
             out += "Urgency or threat"
         }
-        if (signals.any { it in setOf("digital arrest", "cbi", "arrest", "customs", "seized") }) {
+        if (signals.any {
+                it in setOf(
+                    "digital arrest", "cbi", "arrest", "customs", "seized", "drugs",
+                    "enforcement directorate", "police complaint", "fir filed", "warrant",
+                    "court notice", "income tax", "army", "army officer",
+                )
+            }
+        ) {
             out += "Impersonation or arrest threat"
         }
-        if (signals.any { it in setOf("loan approved", "processing fee", "part-time job", "part time job", "investment", "guaranteed returns", "stock tips", "ipo allotment", "lottery", "prize money", "apk", "work from home", "gift card") }) {
+        if (signals.any {
+                it in setOf(
+                    "share screen", "screen sharing", "anydesk", "teamviewer", "quick support",
+                    "scan qr", "qr code", "sextortion", "morphed",
+                )
+            }
+        ) {
+            out += "Remote access or QR scam"
+        }
+        if (signals.any {
+                it in setOf(
+                    "loan approved", "instant loan", "processing fee", "part-time job", "part time job",
+                    "investment", "guaranteed returns", "double your money", "stock tips", "ipo allotment",
+                    "lottery", "prize money", "apk", "work from home", "earn from home", "daily income",
+                    "prepaid task", "online task", "complete tasks", "like and subscribe", "telegram",
+                    "trading", "forex", "crypto", "usdt", "gift card", "kbc",
+                )
+            }
+        ) {
             out += "Common Indian scam pattern"
         }
-        if (signals.any { it in setOf("courier", "parcel", "army", "refund") }) {
-            out += "Parcel / refund lure"
+        if (signals.any { it in setOf("courier", "parcel", "refund", "tax refund", "gst refund", "e-challan", "challan") }) {
+            out += "Parcel or refund lure"
         }
         return out
     }

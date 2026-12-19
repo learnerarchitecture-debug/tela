@@ -53,6 +53,7 @@ object NotificationHelper {
         hideContent: Boolean,
         maskOtpOnLockScreen: Boolean,
         timestamp: Long,
+        rowId: Long = -1L,
     ) {
         if (!TelephonyPermissions.canPostNotifications(context)) return
         ensureChannels(context)
@@ -92,8 +93,77 @@ object NotificationHelper {
             builder.setPublicVersion(publicVersion)
         }
 
+        // Quick actions work without opening Tela.
+        builder.addAction(
+            NotificationCompat.Action(
+                R.drawable.ic_stat_tela,
+                "Mark read",
+                actionPendingIntent(
+                    context,
+                    NotificationActionReceiver.ACTION_MARK_READ,
+                    threadId,
+                    rowId,
+                    address,
+                    body,
+                ),
+            ),
+        )
+        builder.addAction(
+            NotificationCompat.Action(
+                R.drawable.ic_stat_tela,
+                "Delete",
+                actionPendingIntent(
+                    context,
+                    NotificationActionReceiver.ACTION_DELETE,
+                    threadId,
+                    rowId,
+                    address,
+                    body,
+                ),
+            ),
+        )
+        if (category == TelaCategory.SPAM || category == TelaCategory.FRAUD) {
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.ic_stat_tela,
+                    "Not spam",
+                    actionPendingIntent(
+                        context,
+                        NotificationActionReceiver.ACTION_NOT_SPAM,
+                        threadId,
+                        rowId,
+                        address,
+                        body,
+                    ),
+                ),
+            )
+        }
+
         val id = notificationId(threadId)
         runCatching { NotificationManagerCompat.from(context).notify(id, builder.build()) }
+    }
+
+    private fun actionPendingIntent(
+        context: Context,
+        action: String,
+        threadId: Long,
+        rowId: Long,
+        address: String,
+        body: String,
+    ): PendingIntent {
+        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+            this.action = action
+            putExtra(NotificationActionReceiver.EXTRA_ROW_ID, rowId)
+            putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+            putExtra(NotificationActionReceiver.EXTRA_ADDRESS, address)
+            putExtra(NotificationActionReceiver.EXTRA_BODY, body)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            (notificationId(threadId) * 31 + action.hashCode()),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     @SuppressLint("MissingPermission")

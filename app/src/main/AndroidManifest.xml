@@ -5,7 +5,7 @@
         android:name="android.hardware.telephony"
         android:required="false" />
 
-    <!-- GitHub Releases updater: HTTPS only, with user-confirmed APK installation. -->
+    <!-- Signed update channel: HTTPS only, with user-confirmed APK installation. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -83,6 +83,14 @@
         <!-- Sent and delivery reports for outgoing SMS. -->
         <receiver
             android:name=".telephony.SmsStatusReceiver"
+            android:exported="false" />
+
+        <!-- Tela Flow: notification quick actions and scheduled OTP cleanup (local only). -->
+        <receiver
+            android:name=".telephony.NotificationActionReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".telephony.OtpCleanupReceiver"
             android:exported="false" />
 
         <!-- Required default-SMS-app service for quick replies from the system UI. -->

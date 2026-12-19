@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -32,6 +33,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
@@ -72,12 +75,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tela.sms.BuildConfig
 import app.tela.sms.R
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.ThemeMode
+import app.tela.sms.telephony.QuietHours
 import app.tela.sms.ui.SmsSetupActions
 import app.tela.sms.ui.SmsSetupCard
 import app.tela.sms.ui.TelaViewModel
@@ -94,6 +99,9 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var cleanSlateDialogScope by remember { mutableStateOf<CleanSlateScope?>(null) }
+    var pinDialog by remember { mutableStateOf<PinDialog?>(null) }
+    var showSenderManager by remember { mutableStateOf(false) }
+    var restorePassphrasePrompt by remember { mutableStateOf(false) }
 
     val conversationCount = viewModel.storedConversationCount()
     val messageCount = viewModel.storedMessageCount()
@@ -249,7 +257,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         CardNote(
                             if (viewModel.smsReady) {
-                                "Tela reads and sends real SMS through Android's Telephony provider. Message text stays on this phone. Clean Slate deletes SMS and MMS from the system store."
+                                "Tela reads and sends real SMS through Android's Telephony provider. Message text stays on this phone. Clean Slate deletes SMS and MMS from the system store, and saves encrypted backups before it does."
                             } else {
                                 "Android only lets the default SMS app read, send and delete real SMS. Complete SMS setup above to load your inbox."
                             },
@@ -259,28 +267,17 @@ fun SettingsScreen(
             }
 
             item(key = "security") {
-                Column {
-                    SettingsSectionTitle("Security & privacy")
-                    SettingsCard {
-                        InfoRow(
-                            icon = Icons.Rounded.Fingerprint,
-                            title = "App lock",
-                            subtitle = "Require biometric or PIN to open Tela. Not enforced yet; planned with Tela Vault.",
-                            pillText = "Planned",
-                        )
-                        SettingDivider()
-                        InfoRow(
-                            icon = Icons.Rounded.Security,
-                            title = "Tela Vault encryption",
-                            subtitle = "Encrypted app data and encrypted backups are not implemented yet; planned for the security milestone.",
-                            pillText = "Planned",
-                        )
-                        SettingDivider()
-                        CardNote(
-                            "Blocked senders: ${viewModel.blockedSenderCount}  •  Trusted senders: ${viewModel.trustedSenderCount}. Stored only in Tela's app-private preferences.",
-                        )
-                    }
-                }
+                SecuritySection(
+                    viewModel = viewModel,
+                    onEnablePin = { pinDialog = PinDialog.ENABLE },
+                    onChangePin = { pinDialog = PinDialog.CHANGE },
+                    onDisablePin = { pinDialog = PinDialog.DISABLE },
+                    onManageSenders = { showSenderManager = true },
+                )
+            }
+
+            item(key = "flow") {
+                FlowSection(viewModel = viewModel)
             }
 
             item(key = "updates") {
@@ -297,6 +294,20 @@ fun SettingsScreen(
                     lastBackupLabel = viewModel.lastBackupLabel,
                     onDeleteAll = { cleanSlateDialogScope = CleanSlateScope.ALL_CONVERSATIONS },
                     onResetApp = { cleanSlateDialogScope = CleanSlateScope.RESET_APP },
+                    onRestoreBackup = {
+                        if (viewModel.latestBackupNeedsPassphrase()) {
+                            restorePassphrasePrompt = true
+                        } else {
+                            viewModel.restoreLatestBackup { _, message ->
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = message,
+                                        duration = androidx.compose.material3.SnackbarDuration.Long,
+                                    )
+                                }
+                            }
+                        }
+                    },
                 )
             }
 
@@ -341,26 +352,69 @@ fun SettingsScreen(
             conversationCount = conversationCount,
             messageCount = messageCount,
             onDismiss = { cleanSlateDialogScope = null },
-            onConfirm = { chosenScope, backupFirst ->
+            onConfirm = { chosenScope, backupFirst, passphrase ->
                 cleanSlateDialogScope = null
-                viewModel.cleanSlate(chosenScope, backupFirst) { result ->
+                viewModel.cleanSlate(chosenScope, backupFirst, passphrase) { result ->
                     if (!result.success) {
                         scope.launch {
                             snackbarHostState.showSnackbar(result.error ?: "Clean Slate could not be completed.")
                         }
-                    } else if (chosenScope == CleanSlateScope.ALL_CONVERSATIONS) {
+                    } else {
                         val backupNote = if (result.backupSaved) {
-                            " Backup saved as ${result.backupFileName} (app storage)."
+                            " Encrypted backup saved as ${result.backupFileName}."
                         } else {
                             ""
                         }
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
+                        val message = when (chosenScope) {
+                            CleanSlateScope.ALL_CONVERSATIONS ->
                                 "Deleted ${result.conversationsDeleted} conversations and " +
-                                    "${result.messagesDeleted} messages permanently.$backupNote",
-                                duration = androidx.compose.material3.SnackbarDuration.Long,
-                            )
+                                    "${result.messagesDeleted} messages permanently.$backupNote"
+                            CleanSlateScope.OTP_MESSAGES ->
+                                "Deleted ${result.messagesDeleted} OTP messages across " +
+                                    "${result.conversationsDeleted} conversations.$backupNote"
+                            CleanSlateScope.SPAM_AND_OFFERS ->
+                                "Deleted ${result.messagesDeleted} spam, fraud and promotional messages.$backupNote"
+                            CleanSlateScope.RESET_APP -> ""
                         }
+                        if (message.isNotEmpty()) {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = message,
+                                    duration = androidx.compose.material3.SnackbarDuration.Long,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    val activePinDialog = pinDialog
+    if (activePinDialog != null) {
+        PinSetupDialog(
+            mode = activePinDialog,
+            viewModel = viewModel,
+            onDismiss = { pinDialog = null },
+        )
+    }
+    if (showSenderManager) {
+        SenderManagerDialog(
+            viewModel = viewModel,
+            onDismiss = { showSenderManager = false },
+        )
+    }
+    if (restorePassphrasePrompt) {
+        RestorePassphraseDialog(
+            onDismiss = { restorePassphrasePrompt = false },
+            onConfirm = { passphrase ->
+                restorePassphrasePrompt = false
+                viewModel.restoreLatestBackup(passphrase) { _, message ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = message,
+                            duration = androidx.compose.material3.SnackbarDuration.Long,
+                        )
                     }
                 }
             },
@@ -409,7 +463,7 @@ private fun AppCard(smsReady: Boolean) {
                                 .background(TelaSaffron),
                         )
                         Text(
-                            text = if (smsReady) "Real SMS active • MMS & Vault planned" else "SMS setup needed",
+                            text = if (smsReady) "Real SMS active • Vault encrypted • MMS planned" else "SMS setup needed",
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -434,7 +488,7 @@ private fun AppCard(smsReady: Boolean) {
                     color = scheme.onSurface,
                 )
                 Text(
-                    text = "Tela is an India-first SMS app. Open source; GPL-3.0 planned for v1.1.",
+                    text = "India-first SMS app with encrypted local data and app lock.",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -631,6 +685,448 @@ internal fun CardNote(text: String) {
     }
 }
 
+private enum class PinDialog { ENABLE, CHANGE, DISABLE }
+
+@Composable
+private fun SecuritySection(
+    viewModel: TelaViewModel,
+    onEnablePin: () -> Unit,
+    onChangePin: () -> Unit,
+    onDisablePin: () -> Unit,
+    onManageSenders: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val lockOn = viewModel.appLockEnabled
+    Column {
+        SettingsSectionTitle("Security & privacy")
+        SettingsCard {
+            InfoRow(
+                icon = Icons.Rounded.Fingerprint,
+                title = "App lock",
+                subtitle = if (lockOn) {
+                    "Tela asks for your PIN or your phone's screen lock before showing messages. Screenshots and recents previews are blocked while lock is on."
+                } else {
+                    "Protect Tela with a 4–6 digit PIN, with an optional unlock through your phone's own screen lock."
+                },
+                pillText = if (lockOn) "On" else "Off",
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            if (lockOn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(onClick = { viewModel.lockNow() }) {
+                        Text("Lock now")
+                    }
+                    TextButton(onClick = onChangePin) {
+                        Text("Change PIN")
+                    }
+                    TextButton(onClick = onDisablePin) {
+                        Text("Turn off")
+                    }
+                }
+            } else {
+                Button(
+                    onClick = onEnablePin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Set up PIN lock", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            SettingDivider()
+            Text(
+                text = "Auto-lock after leaving Tela",
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (lockOn) {
+                    "Lock when Tela goes to the background after this delay."
+                } else {
+                    "Available once app lock is on."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "Instant", 1 to "1 min", 5 to "5 min", 15 to "15 min").forEach { (minutes, label) ->
+                    SettingChip(
+                        label = label,
+                        selected = viewModel.autoLockMinutes == minutes,
+                        enabled = lockOn,
+                        onClick = { viewModel.updateAutoLockMinutes(minutes) },
+                    )
+                }
+            }
+            SettingDivider()
+            InfoRow(
+                icon = Icons.Rounded.Security,
+                title = "Tela Vault encryption",
+                subtitle = "Blocked and trusted senders, drafts, thread preferences, Shield learning, your PIN hash and Clean Slate backups are encrypted at rest with Android Keystore AES-256-GCM. Your SMS history stays in Android's system Telephony store, which Tela does not encrypt.",
+                pillText = "Active",
+            )
+            SettingDivider()
+            CardNote(
+                "Blocked senders: ${viewModel.blockedSenderCount}  •  Trusted senders: ${viewModel.trustedSenderCount}.\n" +
+                    "Blocked senders are dropped on arrival and hidden from the inbox. Trusted senders are never flagged as spam or fraud.",
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onManageSenders,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Manage blocked & trusted senders", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlowSection(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    Column {
+        SettingsSectionTitle("Tela Flow")
+        SettingsCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RowIcon(icon = Icons.Rounded.Schedule)
+                Spacer(modifier = Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Auto-delete OTP messages",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Delete verification codes from the inbox after a delay, so old OTPs do not pile up.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "Off", 5 to "5 min", 15 to "15 min").forEach { (minutes, label) ->
+                    SettingChip(
+                        label = label,
+                        selected = viewModel.autoDeleteOtpMinutes == minutes,
+                        onClick = { viewModel.updateAutoDeleteOtpMinutes(minutes) },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(30 to "30 min", 60 to "60 min").forEach { (minutes, label) ->
+                    SettingChip(
+                        label = label,
+                        selected = viewModel.autoDeleteOtpMinutes == minutes,
+                        onClick = { viewModel.updateAutoDeleteOtpMinutes(minutes) },
+                    )
+                }
+            }
+            SettingDivider()
+            ToggleRow(
+                icon = Icons.Rounded.Notifications,
+                title = "Quiet hours",
+                subtitle = "Silence message notifications during the hours you choose. Messages are still saved, and trusted senders still alert.",
+                checked = viewModel.quietHoursEnabled,
+                onCheckedChange = viewModel::updateQuietHoursEnabled,
+            )
+            if (viewModel.quietHoursEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HourStepperRow(
+                    label = "Starts",
+                    hour = viewModel.quietStartHour,
+                    onDecrease = { viewModel.updateQuietStartHour(viewModel.quietStartHour - 1) },
+                    onIncrease = { viewModel.updateQuietStartHour(viewModel.quietStartHour + 1) },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                HourStepperRow(
+                    label = "Ends",
+                    hour = viewModel.quietEndHour,
+                    onDecrease = { viewModel.updateQuietEndHour(viewModel.quietEndHour - 1) },
+                    onIncrease = { viewModel.updateQuietEndHour(viewModel.quietEndHour + 1) },
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            CardNote(
+                "Tela Flow runs on this phone only. OTP cleanup uses Android alarms, which can be delayed by Doze " +
+                    "or reset after a reboot; deleting an OTP never affects the message already received by other apps. " +
+                    "Notification actions (Mark read, Delete, Not spam) let you triage from the shade.",
+            )
+        }
+    }
+}
+
+@Composable
+private fun HourStepperRow(
+    label: String,
+    hour: Int,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = QuietHours.formatHour(hour),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        TextButton(onClick = onDecrease) { Text("−1h") }
+        TextButton(onClick = onIncrease) { Text("+1h") }
+    }
+}
+
+@Composable
+private fun SettingChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        label = { Text(label) },
+        shape = RoundedCornerShape(50),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = enabled,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MaterialTheme.colorScheme.primary,
+        ),
+    )
+}
+
+@Composable
+private fun PinSetupDialog(
+    mode: PinDialog,
+    viewModel: TelaViewModel,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var currentPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        val result = when (mode) {
+            PinDialog.ENABLE -> viewModel.enableAppLock(newPin, confirmPin)
+            PinDialog.CHANGE -> viewModel.changeAppLockPin(currentPin, newPin, confirmPin)
+            PinDialog.DISABLE -> viewModel.disableAppLock(currentPin)
+        }
+        if (result == null) onDismiss() else error = result
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surface,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Text(
+                text = when (mode) {
+                    PinDialog.ENABLE -> "Set up app lock"
+                    PinDialog.CHANGE -> "Change PIN"
+                    PinDialog.DISABLE -> "Turn off app lock"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = when (mode) {
+                        PinDialog.ENABLE -> "Choose a 4–6 digit PIN. It is stored only as a salted PBKDF2 hash inside Tela's encrypted vault."
+                        PinDialog.CHANGE -> "Confirm your current PIN, then choose a new 4–6 digit PIN."
+                        PinDialog.DISABLE -> "Enter your current PIN to remove the lock. Encrypted local data stays encrypted."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                if (mode != PinDialog.ENABLE) {
+                    PinField(value = currentPin, onValueChange = { currentPin = it }, label = "Current PIN")
+                }
+                if (mode != PinDialog.DISABLE) {
+                    PinField(value = newPin, onValueChange = { newPin = it }, label = "New PIN")
+                    PinField(value = confirmPin, onValueChange = { confirmPin = it }, label = "Confirm new PIN")
+                }
+                if (error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { submit() }) {
+                Text(
+                    text = when (mode) {
+                        PinDialog.ENABLE -> "Enable lock"
+                        PinDialog.CHANGE -> "Save PIN"
+                        PinDialog.DISABLE -> "Turn off"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    color = if (mode == PinDialog.DISABLE) scheme.error else scheme.primary,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun PinField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { input -> onValueChange(input.filter(Char::isDigit).take(6)) },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        shape = RoundedCornerShape(14.dp),
+    )
+}
+
+@Composable
+private fun SenderManagerDialog(
+    viewModel: TelaViewModel,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val blockedCount = viewModel.blockedSenderCount
+    val trustedCount = viewModel.trustedSenderCount
+    val blocked = remember(blockedCount) { viewModel.blockedSenders() }
+    val trusted = remember(trustedCount) { viewModel.trustedSenders() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surface,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Text(
+                text = "Blocked & trusted senders",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Blocked senders (${blocked.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurface,
+                )
+                if (blocked.isEmpty()) {
+                    Text(
+                        text = "No blocked senders. Block a sender from a conversation to drop their SMS on arrival.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                } else {
+                    blocked.forEach { address ->
+                        SenderRow(address = address, actionLabel = "Unblock") {
+                            viewModel.removeBlockedSender(address)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Trusted senders (${trusted.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurface,
+                )
+                if (trusted.isEmpty()) {
+                    Text(
+                        text = "No trusted senders. Messages Shield flags can be marked \"Not spam\" from the conversation.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                } else {
+                    trusted.forEach { address ->
+                        SenderRow(address = address, actionLabel = "Remove") {
+                            viewModel.removeTrustedSender(address)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                CardNote("Both lists are encrypted on this device with Android Keystore AES-256-GCM.")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+}
+
+@Composable
+private fun SenderRow(
+    address: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = address,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        TextButton(onClick = onAction) {
+            Text(actionLabel)
+        }
+    }
+}
+
 @Composable
 private fun CleanSlateCard(
     conversationCount: Int,
@@ -638,6 +1134,7 @@ private fun CleanSlateCard(
     lastBackupLabel: String?,
     onDeleteAll: () -> Unit,
     onResetApp: () -> Unit,
+    onRestoreBackup: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
@@ -681,7 +1178,7 @@ private fun CleanSlateCard(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "Permanently deletes every SMS and MMS from Android's Telephony store, or resets the whole app. " +
-                    "Clean Slate keeps no recycle bin and no hidden copy. You can save a plain JSON backup first.",
+                    "Clean Slate keeps no recycle bin and no hidden copy. You can save an AES-256-GCM encrypted backup first.",
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 18.sp,
             )
@@ -704,9 +1201,28 @@ private fun CleanSlateCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Last backup: $lastBackupLabel (app storage)",
+                        text = "Last encrypted backup: $lastBackupLabel (app storage)",
                         style = MaterialTheme.typography.labelSmall,
                     )
+                }
+            }
+
+            if (lastBackupLabel != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onRestoreBackup,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Restore latest backup", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -759,13 +1275,18 @@ private fun CleanSlateDialog(
     conversationCount: Int,
     messageCount: Int,
     onDismiss: () -> Unit,
-    onConfirm: (CleanSlateScope, Boolean) -> Unit,
+    onConfirm: (CleanSlateScope, Boolean, String?) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var scopeChoice by remember(initialScope) { mutableStateOf(initialScope) }
     var backupFirst by remember { mutableStateOf(true) }
+    var protectBackup by remember { mutableStateOf(false) }
+    var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
     var confirmText by remember { mutableStateOf("") }
     val confirmed = confirmText == "DELETE"
+    val passphraseReady = !backupFirst || !protectBackup ||
+        (passphrase.length >= 6 && passphrase == confirmPassphrase)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -804,6 +1325,10 @@ private fun CleanSlateDialog(
                     val detail = when (option) {
                         CleanSlateScope.ALL_CONVERSATIONS ->
                             "$conversationCount conversations • $messageCount messages will be erased."
+                        CleanSlateScope.OTP_MESSAGES ->
+                            "Verification-code messages will be erased. Other messages stay."
+                        CleanSlateScope.SPAM_AND_OFFERS ->
+                            "Spam, fraud and promotional messages will be erased. Personal, OTP and transaction messages stay."
                         CleanSlateScope.RESET_APP ->
                             "Erases the inbox, resets settings to defaults and shows onboarding again."
                     }
@@ -870,10 +1395,72 @@ private fun CleanSlateDialog(
                             color = scheme.onSurface,
                         )
                         Text(
-                            text = "Writes a plain JSON snapshot to Tela's app storage before deleting. It is not encrypted yet. If the backup fails, nothing is deleted.",
+                            text = "Writes an AES-256-GCM encrypted snapshot to Tela's app storage before deleting. Restorable only from this phone's Keystore. If the backup fails, nothing is deleted.",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                         )
+                    }
+                }
+
+                if (backupFirst) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { protectBackup = !protectBackup }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = protectBackup,
+                            onCheckedChange = null,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Column {
+                            Text(
+                                text = "Protect backup with a passphrase (optional)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = "Uses PBKDF2 + AES-256-GCM instead of this phone's Keystore key. You will need the passphrase to restore.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (protectBackup) {
+                        OutlinedTextField(
+                            value = passphrase,
+                            onValueChange = { passphrase = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Backup passphrase") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        OutlinedTextField(
+                            value = confirmPassphrase,
+                            onValueChange = { confirmPassphrase = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Confirm passphrase") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        if (passphrase.isNotEmpty() && passphrase.length < 6) {
+                            Text(
+                                text = "Use at least 6 characters for the backup passphrase.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.error,
+                            )
+                        } else if (confirmPassphrase.isNotEmpty() && passphrase != confirmPassphrase) {
+                            Text(
+                                text = "Passphrases do not match.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.error,
+                            )
+                        }
                     }
                 }
 
@@ -911,8 +1498,14 @@ private fun CleanSlateDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(scopeChoice, backupFirst) },
-                enabled = confirmed,
+                onClick = {
+                    onConfirm(
+                        scopeChoice,
+                        backupFirst,
+                        if (backupFirst && protectBackup) passphrase else null,
+                    )
+                },
+                enabled = confirmed && passphraseReady,
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = scheme.error,
                     disabledContentColor = scheme.onSurfaceVariant.copy(alpha = 0.5f),
@@ -922,6 +1515,58 @@ private fun CleanSlateDialog(
                     text = if (backupFirst) "Back up & delete" else "Delete permanently",
                     fontWeight = FontWeight.Bold,
                 )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun RestorePassphraseDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var passphrase by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surface,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Text(
+                text = "Restore encrypted backup",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "This backup is protected with your passphrase. Enter it to decrypt and restore messages into the inbox.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Backup passphrase") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(14.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(passphrase) },
+                enabled = passphrase.isNotEmpty(),
+            ) {
+                Text("Restore", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

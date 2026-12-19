@@ -10,12 +10,14 @@ import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
+import app.tela.sms.data.AdaptiveShieldProfile
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.Message
 import app.tela.sms.data.ShieldEngine
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.dominantCategory
+import app.tela.sms.security.BackupConversation
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -29,6 +31,17 @@ data class SimInfo(
     val subscriptionId: Int,
     val label: String,
     val slotIndex: Int,
+)
+
+data class RestoreResult(
+    val conversationsRestored: Int,
+    val messagesRestored: Int,
+    val duplicatesSkipped: Int,
+)
+
+data class CategoryDeleteResult(
+    val messagesDeleted: Int,
+    val conversationsAffected: Int,
 )
 
 /**
@@ -140,15 +153,19 @@ object TelephonyRepository {
         rows.forEach { row -> grouped.getOrPut(row.threadId) { mutableListOf() }.add(row) }
         val sims = activeSims(context)
         val now = System.currentTimeMillis()
+        val adaptive = ShieldLearning.load(context)
+        val pinnedThreads = ThreadPrefs.pinnedThreadIds(context)
+        val blockedKeys = SenderOverrides.blockedKeys(context)
+        val trustedKeys = SenderOverrides.trustedKeys(context)
 
         val conversations = grouped.mapNotNull { (threadId, threadRows) ->
             val address = threadRows.lastOrNull { it.address.isNotBlank() }?.address.orEmpty()
             val key = SenderOverrides.normalizeKey(address)
-            if (key.isNotEmpty() && SenderOverrides.isBlocked(context, address)) {
+            if (key.isNotEmpty() && key in blockedKeys) {
                 return@mapNotNull null
             }
             val contactName = if (address.isNotBlank()) lookupContactName(context, address) else null
-            val trusted = key.isNotEmpty() && SenderOverrides.isTrusted(context, address)
+            val trusted = key.isNotEmpty() && key in trustedKeys
             val isContact = contactName != null
             val messages = threadRows.map { row ->
                 toMessage(
@@ -157,6 +174,7 @@ object TelephonyRepository {
                     shieldEnabled = shieldEnabled,
                     isContact = isContact,
                     trusted = trusted,
+                    adaptive = adaptive,
                     now = now,
                 )
             }
@@ -170,7 +188,7 @@ object TelephonyRepository {
                 category = category,
                 messages = messages,
                 unreadCount = messages.count { it.isUnread },
-                isPinned = false,
+                isPinned = threadId in pinnedThreads,
                 simLabel = simLabel(context, latestSubId, sims),
                 categoryReason = messages.firstOrNull { it.flagReason != null }?.flagReason,
                 threadId = threadId,
@@ -187,6 +205,7 @@ object TelephonyRepository {
         shieldEnabled: Boolean,
         isContact: Boolean,
         trusted: Boolean,
+        adaptive: AdaptiveShieldProfile,
         now: Long,
     ): Message {
         val outgoing = row.type == TYPE_SENT || row.type == TYPE_OUTBOX ||
@@ -198,6 +217,7 @@ object TelephonyRepository {
                 sender = row.address.ifBlank { fallbackAddress },
                 body = row.body,
                 isContact = isContact,
+                adaptive = adaptive,
             )
             if (trusted && verdict.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
                 // A trusted sender overrides only spam/fraud flags; OTP and transaction
@@ -403,6 +423,189 @@ object TelephonyRepository {
             "$COLUMN_THREAD_ID = ?",
             arrayOf(threadId.toString()),
         )
+
+    /** Deletes one SMS row (used by notification actions and OTP auto-delete). */
+    fun deleteMessage(context: Context, rowId: Long): Int {
+        if (rowId <= 0L) return 0
+        SmsDeliveryTracker.clearRow(rowId)
+        return context.applicationContext.contentResolver.delete(
+            Telephony.Sms.CONTENT_URI,
+            "$COLUMN_ID = ?",
+            arrayOf(rowId.toString()),
+        )
+    }
+
+    /** Deletes many SMS rows in safe SQLite-sized chunks. */
+    fun deleteMessages(context: Context, rowIds: Collection<Long>): Int {
+        val ids = rowIds.filter { it > 0L }.distinct()
+        if (ids.isEmpty()) return 0
+        val resolver = context.applicationContext.contentResolver
+        ids.forEach(SmsDeliveryTracker::clearRow)
+        var deleted = 0
+        ids.chunked(500).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            deleted += resolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "$COLUMN_ID IN ($placeholders)",
+                chunk.map(Long::toString).toTypedArray(),
+            )
+        }
+        return deleted
+    }
+
+    /**
+     * Restores messages from an encrypted Clean Slate backup into the Telephony
+     * provider. Existing rows with the same address, body, timestamp and direction
+     * are skipped so importing a backup twice does not duplicate messages.
+     */
+    fun restoreConversations(
+        context: Context,
+        conversations: List<BackupConversation>,
+    ): RestoreResult {
+        val app = context.applicationContext
+        if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
+            throw IllegalStateException("Set Tela as your default SMS app and allow SMS permissions before restoring.")
+        }
+        val existing = existingMessageSignatures(app)
+        var restoredThreads = 0
+        var restoredMessages = 0
+        var duplicates = 0
+        conversations.forEach { conversation ->
+            val address = conversation.address.trim()
+            if (address.isEmpty()) return@forEach
+            var threadRestored = false
+            val threadId = Telephony.Threads.getOrCreateThreadId(app, address)
+            conversation.messages.forEach { message ->
+                if (message.body.isBlank()) return@forEach
+                val timestamp = if (message.timestamp > 0L) message.timestamp else System.currentTimeMillis()
+                val signature = messageSignature(address, message.body, timestamp, message.isOutgoing)
+                if (!existing.add(signature)) {
+                    duplicates++
+                    return@forEach
+                }
+                val values = ContentValues().apply {
+                    put(COLUMN_ADDRESS, address)
+                    put(COLUMN_BODY, message.body)
+                    put(COLUMN_DATE, timestamp)
+                    put(COLUMN_DATE_SENT, timestamp)
+                    put(COLUMN_READ, 1)
+                    put(COLUMN_SEEN, 1)
+                    put(COLUMN_TYPE, if (message.isOutgoing) TYPE_SENT else TYPE_INBOX)
+                    put(COLUMN_STATUS, STATUS_COMPLETE)
+                    put(COLUMN_THREAD_ID, threadId)
+                }
+                val inserted = runCatching { app.contentResolver.insert(Telephony.Sms.CONTENT_URI, values) }
+                    .getOrNull() != null
+                if (inserted) {
+                    restoredMessages++
+                    threadRestored = true
+                }
+            }
+            if (threadRestored) restoredThreads++
+        }
+        clearCaches()
+        return RestoreResult(
+            conversationsRestored = restoredThreads,
+            messagesRestored = restoredMessages,
+            duplicatesSkipped = duplicates,
+        )
+    }
+
+    private fun existingMessageSignatures(context: Context): MutableSet<String> {
+        val signatures = mutableSetOf<String>()
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(COLUMN_ADDRESS, COLUMN_BODY, COLUMN_DATE, COLUMN_TYPE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val addressIndex = cursor.getColumnIndexOrThrow(COLUMN_ADDRESS)
+                val bodyIndex = cursor.getColumnIndexOrThrow(COLUMN_BODY)
+                val dateIndex = cursor.getColumnIndexOrThrow(COLUMN_DATE)
+                val typeIndex = cursor.getColumnIndexOrThrow(COLUMN_TYPE)
+                while (cursor.moveToNext()) {
+                    val address = cursor.getString(addressIndex).orEmpty()
+                    val body = cursor.getString(bodyIndex).orEmpty()
+                    val date = cursor.getLong(dateIndex)
+                    val outgoing = cursor.getInt(typeIndex) in setOf(
+                        TYPE_SENT, TYPE_OUTBOX, TYPE_FAILED, TYPE_QUEUED,
+                    )
+                    signatures += messageSignature(address, body, date, outgoing)
+                }
+            }
+        }
+        return signatures
+    }
+
+    private fun messageSignature(address: String, body: String, timestamp: Long, outgoing: Boolean): String =
+        "${SenderOverrides.normalizeKey(address)}|$timestamp|$outgoing|$body"
+
+    /**
+     * Selective Clean Slate: deletes incoming SMS that Shield classifies into one of
+     * [categories]. Used for OTP-only cleanup and spam/promotion cleanup.
+     */
+    fun deleteIncomingByCategory(
+        context: Context,
+        categories: Set<TelaCategory>,
+        shieldEnabled: Boolean,
+        beforeMs: Long? = null,
+    ): CategoryDeleteResult {
+        if (categories.isEmpty()) return CategoryDeleteResult(0, 0)
+        if (!shieldEnabled && categories.any { it != TelaCategory.OTP }) {
+            return CategoryDeleteResult(0, 0)
+        }
+        val app = context.applicationContext
+        val cursor = app.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(COLUMN_ID, COLUMN_THREAD_ID, COLUMN_ADDRESS, COLUMN_BODY, COLUMN_DATE),
+            "$COLUMN_TYPE = ?",
+            arrayOf(TYPE_INBOX.toString()),
+            null,
+        ) ?: return CategoryDeleteResult(0, 0)
+        val adaptive = ShieldLearning.load(app)
+        val trustedKeys = SenderOverrides.trustedKeys(app)
+        val matchedIds = mutableListOf<Long>()
+        val threadIds = mutableSetOf<Long>()
+        cursor.use { c ->
+            val idIndex = c.getColumnIndexOrThrow(COLUMN_ID)
+            val threadIndex = c.getColumnIndexOrThrow(COLUMN_THREAD_ID)
+            val addressIndex = c.getColumnIndexOrThrow(COLUMN_ADDRESS)
+            val bodyIndex = c.getColumnIndexOrThrow(COLUMN_BODY)
+            val dateIndex = c.getColumnIndexOrThrow(COLUMN_DATE)
+            while (c.moveToNext()) {
+                if (beforeMs != null && c.getLong(dateIndex) > beforeMs) continue
+                val address = c.getString(addressIndex).orEmpty()
+                val body = c.getString(bodyIndex).orEmpty()
+                if (body.isBlank()) continue
+                val isContact = lookupContactName(app, address) != null
+                var category = TelaCategory.PERSONAL
+                if (shieldEnabled || TelaCategory.OTP in categories) {
+                    category = ShieldEngine.classify(
+                        sender = address,
+                        body = body,
+                        isContact = isContact,
+                        adaptive = adaptive,
+                    ).category
+                    if (category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD) &&
+                        SenderOverrides.normalizeKey(address) in trustedKeys
+                    ) {
+                        category = TelaCategory.PERSONAL
+                    }
+                }
+                if (category in categories) {
+                    matchedIds += c.getLong(idIndex)
+                    if (!c.isNull(threadIndex)) threadIds += c.getLong(threadIndex)
+                }
+            }
+        }
+        val deleted = deleteMessages(app, matchedIds)
+        return CategoryDeleteResult(
+            messagesDeleted = deleted,
+            conversationsAffected = threadIds.size,
+        )
+    }
 
     /** Clean Slate: permanently removes all SMS and MMS rows from the Telephony store. */
     fun deleteAllMessages(context: Context): Int {

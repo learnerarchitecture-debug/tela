@@ -35,9 +35,14 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.Message
+import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.telephony.TelephonyFormatting
 import app.tela.sms.ui.components.CategoryBadge
@@ -95,6 +101,12 @@ fun ConversationScreen(
     onDraftPrefillConsumed: () -> Unit = {},
     notice: String? = null,
     onNoticeShown: () -> Unit = {},
+    initialDraft: String = "",
+    onDraftChanged: (String) -> Unit = {},
+    onRetryMessage: (String) -> Unit = {},
+    onTogglePin: () -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    isMuted: Boolean = false,
 ) {
     BackHandler(onBack = onBack)
 
@@ -102,10 +114,14 @@ fun ConversationScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    var draft by rememberSaveable(conversation.id) { mutableStateOf("") }
+    var draft by rememberSaveable(conversation.id) { mutableStateOf(initialDraft) }
     val flagged = conversation.category == TelaCategory.FRAUD || conversation.category == TelaCategory.SPAM
     val latestTimestamp = conversation.messages.lastOrNull()?.timestamp ?: 0L
     val dateHeader = remember(latestTimestamp) { TelephonyFormatting.formatDateHeader(latestTimestamp) }
+
+    LaunchedEffect(draft) {
+        onDraftChanged(draft)
+    }
 
     LaunchedEffect(draftPrefill) {
         if (!draftPrefill.isNullOrEmpty()) {
@@ -146,7 +162,10 @@ fun ConversationScreen(
                 topBar = {
                     ConversationTopBar(
                         conversation = conversation,
+                        isMuted = isMuted,
                         onBack = onBack,
+                        onTogglePin = onTogglePin,
+                        onToggleMute = onToggleMute,
                     )
                 },
                 bottomBar = {
@@ -209,6 +228,7 @@ fun ConversationScreen(
                                             snackbarHostState.showSnackbar("OTP copied to clipboard")
                                         }
                                     },
+                                    onRetry = { onRetryMessage(message.id) },
                                 )
                             }
                         }
@@ -222,8 +242,12 @@ fun ConversationScreen(
 @Composable
 private fun ConversationTopBar(
     conversation: Conversation,
+    isMuted: Boolean,
     onBack: () -> Unit,
+    onTogglePin: () -> Unit,
+    onToggleMute: () -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -268,6 +292,46 @@ private fun ConversationTopBar(
                 category = conversation.category,
                 showIcon = false,
             )
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Conversation options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(if (conversation.isPinned) "Unpin conversation" else "Pin conversation") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onTogglePin()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isMuted) "Unmute notifications" else "Mute notifications") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsOff,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onToggleMute()
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -378,6 +442,7 @@ private fun DateSeparator(label: String) {
 private fun MessageBubble(
     message: Message,
     onCopyOtp: (String) -> Unit,
+    onRetry: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val outgoing = message.isOutgoing
@@ -467,6 +532,19 @@ private fun MessageBubble(
                     }
                 }
             }
+            if (outgoing && message.status == DeliveryState.FAILED) {
+                TextButton(
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp),
+                ) {
+                    Text(
+                        text = "Not sent • Retry",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.error,
+                    )
+                }
+            }
         }
     }
 }
@@ -525,6 +603,7 @@ private fun MessageComposer(
     onSend: () -> Unit,
     onAttach: () -> Unit,
 ) {
+    val smsInfo = remember(draft) { SmsEncoder.analyze(draft) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -586,6 +665,26 @@ private fun MessageComposer(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = "Send message",
+                    )
+                }
+            }
+            if (draft.isNotEmpty()) {
+                val partLabel = if (smsInfo.parts == 1) "1 SMS part" else "${smsInfo.parts} SMS parts"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = "${smsInfo.encoding.label} • ${smsInfo.length} chars • $partLabel " +
+                            "(${smsInfo.segmentSize} per SMS)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (smsInfo.parts > 1) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
             }

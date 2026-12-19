@@ -11,7 +11,7 @@ Status legend: ✅ done · 🟡 partial / alpha · 🔴 planned
 - ✅ CI workflow (tests, lint, debug APK) and signed release workflow
 - ✅ Documentation set and public repository
 
-## 2. Real SMS core — current (`v0.2.0-alpha01`)
+## 2. Real SMS core — shipped (`v0.2.0-alpha01`)
 
 - ✅ Default SMS role onboarding via `RoleManager.ROLE_SMS` (Android 10+) and the legacy
   `ACTION_CHANGE_DEFAULT` flow on Android 8–9
@@ -30,44 +30,57 @@ Status legend: ✅ done · 🟡 partial / alpha · 🔴 planned
   thread/message deletion
 - ✅ `ShieldEngine` wired into real incoming SMS and existing inbox rows
 - ✅ Clean Slate permanently deletes SMS and MMS from Android's Telephony store, with
-  optional unencrypted JSON backup first, or resets the app
+  optional backup first, or resets the app
 - ✅ Intent handling for `sms:` links, shared text and quick replies
 - 🟡 MMS download, viewing and sending are **not implemented**; `WAP_PUSH_DELIVER` shows
   an honest "not supported yet" notification, and inbound MMS is not stored or rendered
 - 🟡 Delivery reports are tracked in process memory; after a restart outgoing messages
   show as Sent rather than Delivered
-- 🟡 Block/trust overrides are local to Tela and managed by resetting the app for now
 
 **Remaining exit criteria:** MMS pipeline, persisted delivery-report state, device test
 matrix on Android 8–15 and dual-SIM devices.
 
-## 3. Tela Vault and privacy controls
+## 3. Tela Vault and privacy controls — shipped (`v0.3.0-alpha01`)
 
-- 🔴 App lock enforcement (biometric/PIN) on launch and resume
-- 🔴 Encrypted local storage for settings, classifier decisions and backups (Android
-  Keystore-backed keys)
-- 🔴 Encrypt Clean Slate backups and add restore/import with integrity checks
-- 🔴 Privacy review of permissions, logs and backups
+- ✅ App lock (PIN + optional Android device screen lock) enforced on launch/resume, with
+  lockout and auto-lock; `FLAG_SECURE` and tapjacking protection while enabled
+- ✅ Encrypted local storage (`SecureStore`, Android Keystore AES-256-GCM) for sender
+  overrides, drafts, thread preferences, Shield learning and the PIN hash/salt; legacy
+  plaintext prefs migrated and cleared
+- ✅ Encrypted Clean Slate backups (`.tela`, device key or PBKDF2 passphrase) with restore
+  and duplicate skipping; legacy plain-JSON backups removed on upgrade
+- ✅ Privacy review reflected in README/SECURITY: no telemetry, no cloud, encrypted at rest
+- 🔴 Biometric (fingerprint/face) unlock via `androidx.biometric` (device screen lock is the
+  current fallback path)
+- 🔴 Backup export/import across devices from the UI
 
-**Exit criteria:** no plaintext message/backup data at rest outside the system Telephony
-provider, app lock enforced, documented threat model.
+**Exit criteria (met for alpha):** no plaintext app data or backups at rest outside the
+system Telephony provider, app lock enforced, documented threat model.
 
-## 4. Tela Flow and updater refinements
+## 4. Tela Flow and updater refinements — largely shipped (`v0.3.0-alpha01`)
 
-- 🔴 Optional automation rules (for example OTP copy, quick replies, rules)
-- 🔴 Optional periodic background update checks (WorkManager) with user control
-- 🟡 Updater maintained; consider certificate pinning / signature verification reporting
-- 🔴 In-app release notes and update history
+- ✅ Automation: encrypted drafts, OTP auto-delete (alarms + app-open catch-up), quiet hours
+  with trusted-sender override, notification quick actions, thread pin/mute, retry failed
+- ✅ Updater: neutral wording, 6-hour resume recheck, auto check/download, SHA-256,
+  Android-confirmed install
+- 🔴 Optional WorkManager periodic background update checks with user control
+- 🟡 Consider certificate pinning / signature verification reporting
+- ✅ In-app release notes and update history
 
-## 5. On-device ML classifier
+## 5. MMS pipeline
 
-- 🔴 Compact model for ambiguous messages behind the existing `ShieldEngine` API
+- 🔴 MMS download, viewing and sending; Wi-Fi-only auto-download
+- 🔴 `WAP_PUSH_DELIVER` decoding beyond the honest "not supported yet" notification
+
+## 6. On-device ML classifier
+
+- 🔴 Compact trained model for ambiguous messages behind the existing `ShieldEngine` API
 - 🔴 Bundled/updatable model artifact with integrity checks
 - 🔴 Preserve explainable reasons and low false-positive behavior for transactional and
   OTP messages
 - 🔴 Evaluation dataset of Indian SMS patterns; on-device inference only
 
-## 6. Release and licensing
+## 7. Release and licensing
 
 - 🔴 Complete v1.0 private pre-release validation
 - 🔴 Confirm **GPL-3.0** adoption and add `LICENSE` before the v1.1 open-source release

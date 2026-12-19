@@ -122,7 +122,7 @@ object UpdateManager {
                 Result.success(selectLatestRelease(releases))
             }
         } catch (error: Exception) {
-            Result.failure(IOException(error.message ?: "Could not reach GitHub.", error))
+            Result.failure(IOException(error.message ?: "Could not reach the update service.", error))
         } finally {
             connection?.disconnect()
         }
@@ -196,7 +196,7 @@ object UpdateManager {
      */
     fun compatibilityNote(release: UpdateRelease, isDebugBuild: Boolean): String? {
         if (release.apkUrl == null) {
-            return "This GitHub release does not include an APK asset yet."
+            return "This release does not include an APK asset yet."
         }
         if (isDebugBuild && !release.apkIsDebug) {
             return "This debug build cannot install the production-signed release APK. Install a release build to receive in-app updates."
@@ -281,7 +281,7 @@ object UpdateManager {
         onProgress: (downloaded: Long, total: Long) -> Unit,
     ): File {
         val apkUrl = release.apkUrl
-            ?: throw IOException("This release does not include an APK yet. Publish one from the GitHub release workflow.")
+            ?: throw IOException("This release does not include an APK yet.")
         val directory = File(context.filesDir, "updates").apply { mkdirs() }
         val target = updateFile(context, release)
         val part = File(directory, "${target.name}.part")
@@ -299,7 +299,7 @@ object UpdateManager {
             }
             val code = connection.responseCode
             if (code !in 200..299) {
-                throw IOException("GitHub download failed with HTTP $code.")
+                throw IOException("The update download failed with HTTP $code.")
             }
             val total = connection.contentLengthLong.takeIf { it > 0L } ?: release.apkSize
             var downloaded = 0L
@@ -406,7 +406,7 @@ object UpdateManager {
             if (code in 300..399) {
                 val location = connection.getHeaderField("Location")
                 connection.disconnect()
-                if (location.isNullOrBlank()) throw IOException("GitHub returned an empty redirect.")
+                if (location.isNullOrBlank()) throw IOException("The update service returned an empty redirect.")
                 currentUrl = URL(URL(currentUrl), location).toString()
             } else {
                 return connection
@@ -424,10 +424,10 @@ object UpdateManager {
     private fun githubErrorMessage(code: Int, body: String): String {
         val rateLimited = code == 403 && body.contains("rate limit", ignoreCase = true)
         return when {
-            rateLimited -> "GitHub's API rate limit was reached. Try again in a little while."
-            code == 403 -> "GitHub refused the update request (HTTP 403)."
-            code == 404 -> "The Tela GitHub repository or release could not be found."
-            else -> "GitHub returned HTTP $code while checking for updates."
+            rateLimited -> "The update service is busy (rate limit reached). Try again in a little while."
+            code == 403 -> "The update service refused the request (HTTP 403)."
+            code == 404 -> "The Tela update channel could not be found."
+            else -> "The update service returned HTTP $code while checking for updates."
         }
     }
 
