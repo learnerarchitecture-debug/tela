@@ -2,9 +2,10 @@
 
 ## Supported versions
 
-Tela is currently an **alpha build** (`0.3.0-alpha01`) with real SMS support, on-device
-encryption and an adaptive Shield. There is no production or stable release yet.
-Security fixes are applied to the `main` branch and the latest published pre-release.
+Tela is currently an **alpha build** (`2.0.0-alpha01`) with real SMS support, on-device
+encryption, an adaptive Shield and encrypted backup export/import. There is no production
+or stable release yet. Security fixes are applied to the `main` branch and the latest
+published pre-release.
 
 ## Reporting a vulnerability
 
@@ -41,8 +42,15 @@ What the app does today:
 - **Encrypted backups:** Clean Slate backups are AES-256-GCM `.tela` envelopes. By
   default they use a device-bound Keystore key (`DeviceKeyCrypto`); an optional
   passphrase mode uses PBKDF2-HMAC-SHA256 (120k iterations) + random salt. Legacy
-  plain-JSON backups from 0.1/0.2 are deleted on upgrade. Backups stay in
-  `files/backups/` with no export/import UI yet.
+  plain-JSON backups from 0.1/0.2 are deleted on upgrade. Internal backups stay in
+  `files/backups/`; a Settings card can also **export** an encrypted `.tela` to a
+  user-chosen file (device-bound, or passphrase-protected for portability) and
+  **import**/restore from one, skipping duplicates.
+- **Clipboard OTP guard:** optionally clears copied one-time codes from the clipboard
+  after a user-chosen delay (15s–2min). This is best-effort because Android restricts
+  background clipboard writes.
+- **Security Health Dashboard:** a Settings snapshot of app lock, notification hiding,
+  OTP masking, clipboard guard, Shield and encrypted-backup state, with one-tap fixes.
 - **Adaptive Shield learning:** the on-device profile stores bounded per-sender counters
   and token weights derived from the user's Trust / Not spam / Block / reply behaviour —
   never full message bodies, never uploaded. Learnable adjustments are capped, and hard
@@ -69,8 +77,9 @@ What is **not** implemented or enforced yet (do not rely on it):
 - MMS download, viewing or sending; the WAP-push receiver only posts a notification.
 - Encryption of Android's system Telephony store — messages themselves are not covered
   by Tela Vault; app lock protects the Tela UI, not the provider database.
-- Backup export/import across devices from the UI (passphrase backups are device-portable
-  in principle but the import flow is not built yet).
+- Biometric (fingerprint/face) app-lock unlock and per-thread/per-category lock — Phase 1
+  of v2.0 is in progress; PIN + device-credential unlock is what ships today.
+- Full-text search across the inbox (planned for Phase 1).
 - Certificate pinning for the update channel's API hosts.
 - A trained compact ML classifier (deterministic rules plus bounded adaptive learning
   are the only classifiers).

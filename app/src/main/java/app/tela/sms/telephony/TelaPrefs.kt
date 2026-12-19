@@ -18,4 +18,8 @@ object TelaPrefs {
 
     // App lock
     const val KEY_AUTO_LOCK_MINUTES = "app_lock_auto_minutes"
+
+    // Clipboard OTP guard (auto-clear copied one-time codes)
+    const val KEY_CLIPBOARD_GUARD_ENABLED = "security_clipboard_guard_enabled"
+    const val KEY_CLIPBOARD_GUARD_SECONDS = "security_clipboard_guard_seconds"
 }

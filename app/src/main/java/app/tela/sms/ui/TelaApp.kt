@@ -168,6 +168,7 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     onTogglePin = { viewModel.togglePinConversation(conversation.id) },
                     onToggleMute = { viewModel.toggleMuteConversation(conversation.id) },
                     isMuted = viewModel.isConversationMuted(conversation),
+                    onOtpCopied = { viewModel.protectClipboardOtp() },
                 )
             }
         } else {

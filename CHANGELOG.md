@@ -13,6 +13,34 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [2.0.0-alpha01] — 2026-12-19
+
+First **v2.0** alpha — Phase 1 "Vault 2.0" security increment. Builds on the 0.3.x real-SMS
+core; nothing about SMS reading/sending changed.
+
+### Added
+
+- **Encrypted backup export / import:** save an AES-256-GCM `.tela` backup to a file you
+  control (Storage Access Framework) and restore from it. Without a passphrase the export is
+  bound to this phone's Keystore key; with a passphrase (PBKDF2 + AES-256-GCM) it is portable
+  to another device. Import skips duplicates already in the inbox.
+- **Clipboard OTP guard:** optionally clears copied one-time codes from the clipboard after a
+  short, user-chosen delay (15s–2min). Best-effort, since Android restricts background
+  clipboard writes.
+- **Security Health Dashboard:** a Settings card that audits app lock, notification hiding,
+  OTP masking, clipboard guard, Shield and encrypted-backup state, with a score and one-tap
+  fixes for what is off.
+
+### Changed
+
+- `versionCode` 4 → 5, `versionName` `0.3.0-alpha02` → `2.0.0-alpha01`.
+
+### Known limitations
+
+- Phase 1 is partial: biometric app lock, per-thread/per-category lock and full-text search are
+  still in progress (see `docs/V2_ROADMAP.md`).
+- MMS, on-device ML and Tela Ledger remain planned for later v2.0 phases.
+
 ## [0.3.0-alpha02] — 2026-12-19
 
 Updater verification build. No functional changes from `0.3.0-alpha01`; published to verify
@@ -187,7 +215,8 @@ First runnable preview slice. **Not a working SMS app yet.**
 - No open-source license file yet; GPL-3.0 is planned from v1.1.
 - Debug builds can check updates but cannot install production-signed release APKs.
 
-[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v0.3.0-alpha02...HEAD
+[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v2.0.0-alpha01...HEAD
+[2.0.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v2.0.0-alpha01
 [0.3.0-alpha02]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha02
 [0.3.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha01
 [0.2.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.2.0-alpha01

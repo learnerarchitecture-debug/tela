@@ -1,5 +1,7 @@
 package app.tela.sms.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
@@ -102,6 +106,30 @@ fun SettingsScreen(
     var pinDialog by remember { mutableStateOf<PinDialog?>(null) }
     var showSenderManager by remember { mutableStateOf(false) }
     var restorePassphrasePrompt by remember { mutableStateOf(false) }
+    var showExportPassphraseDialog by remember { mutableStateOf(false) }
+    var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
+    var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var showImportPassphraseDialog by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val passphrase = pendingExportPassphrase
+        pendingExportPassphrase = null
+        if (uri != null) {
+            viewModel.exportBackup(uri, passphrase) { _, message ->
+                scope.launch { snackbarHostState.showSnackbar(message) }
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            pendingImportUri = uri
+            showImportPassphraseDialog = true
+        }
+    }
 
     val conversationCount = viewModel.storedConversationCount()
     val messageCount = viewModel.storedMessageCount()
@@ -276,6 +304,20 @@ fun SettingsScreen(
                 )
             }
 
+            item(key = "security-health") {
+                SecurityHealthCard(
+                    viewModel = viewModel,
+                    onEnableAppLock = { pinDialog = PinDialog.ENABLE },
+                )
+            }
+
+            item(key = "backup") {
+                BackupCard(
+                    onExport = { showExportPassphraseDialog = true },
+                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                )
+            }
+
             item(key = "flow") {
                 FlowSection(viewModel = viewModel)
             }
@@ -415,6 +457,39 @@ fun SettingsScreen(
                             message = message,
                             duration = androidx.compose.material3.SnackbarDuration.Long,
                         )
+                    }
+                }
+            },
+        )
+    }
+    if (showExportPassphraseDialog) {
+        ExportBackupDialog(
+            onDismiss = { showExportPassphraseDialog = false },
+            onConfirm = { passphrase ->
+                showExportPassphraseDialog = false
+                pendingExportPassphrase = passphrase
+                exportLauncher.launch("tela-backup.tela")
+            },
+        )
+    }
+    if (showImportPassphraseDialog) {
+        ImportBackupDialog(
+            onDismiss = {
+                showImportPassphraseDialog = false
+                pendingImportUri = null
+            },
+            onConfirm = { passphrase ->
+                showImportPassphraseDialog = false
+                val uri = pendingImportUri
+                pendingImportUri = null
+                if (uri != null) {
+                    viewModel.importBackup(uri, passphrase) { _, message ->
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                message = message,
+                                duration = androidx.compose.material3.SnackbarDuration.Long,
+                            )
+                        }
                     }
                 }
             },
@@ -764,6 +839,26 @@ private fun SecuritySection(
                         enabled = lockOn,
                         onClick = { viewModel.updateAutoLockMinutes(minutes) },
                     )
+                }
+            }
+            SettingDivider()
+            ToggleRow(
+                icon = Icons.Rounded.VisibilityOff,
+                title = "Clipboard OTP guard",
+                subtitle = "Clear copied one-time codes from the clipboard after a short delay.",
+                checked = viewModel.clipboardGuardEnabled,
+                onCheckedChange = viewModel::updateClipboardGuardEnabled,
+            )
+            if (viewModel.clipboardGuardEnabled) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(15 to "15s", 30 to "30s", 60 to "1 min", 120 to "2 min").forEach { (seconds, label) ->
+                        SettingChip(
+                            label = label,
+                            selected = viewModel.clipboardGuardSeconds == seconds,
+                            onClick = { viewModel.updateClipboardGuardSeconds(seconds) },
+                        )
+                    }
                 }
             }
             SettingDivider()
@@ -1521,6 +1616,286 @@ private fun CleanSlateDialog(
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
             }
+        },
+    )
+}
+
+@Composable
+private fun SecurityHealthCard(
+    viewModel: TelaViewModel,
+    onEnableAppLock: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val checks = viewModel.securityChecks()
+    val okCount = checks.count { it.ok }
+    val score = if (checks.isEmpty()) 0 else (okCount * 100) / checks.size
+    Column {
+        SettingsSectionTitle("Security health")
+        SettingsCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RowIcon(icon = Icons.Rounded.Security)
+                Spacer(modifier = Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$okCount of ${checks.size} protections on",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "A snapshot of your privacy posture. Everything here stays on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                StatusPill(
+                    text = "$score%",
+                    container = if (score >= 80) scheme.tertiaryContainer else scheme.errorContainer,
+                    content = if (score >= 80) scheme.onTertiaryContainer else scheme.onErrorContainer,
+                )
+            }
+            SettingDivider()
+            checks.forEach { check ->
+                SecurityCheckRow(
+                    check = check,
+                    onFix = {
+                        when (check.title) {
+                            "App lock" -> onEnableAppLock()
+                            "Hide notification content" -> viewModel.updateHideNotificationContent(true)
+                            "Hide OTP on lock screen" -> viewModel.updateHideOtpOnLockScreen(true)
+                            "Clipboard OTP guard" -> viewModel.updateClipboardGuardEnabled(true)
+                            "Tela Shield" -> viewModel.updateShieldEnabled(true)
+                        }
+                    },
+                )
+                SettingDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecurityCheckRow(
+    check: TelaViewModel.SecurityCheck,
+    onFix: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = if (check.ok) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
+            contentDescription = null,
+            tint = if (check.ok) scheme.tertiary else scheme.error,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = check.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = check.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        if (!check.ok && check.fixLabel != null) {
+            TextButton(onClick = onFix) { Text(check.fixLabel) }
+        }
+    }
+}
+
+@Composable
+private fun BackupCard(
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column {
+        SettingsSectionTitle("Backup & restore")
+        SettingsCard {
+            Text(
+                text = "Save an encrypted copy of your conversations to a file you control, or restore from one. Backups use AES-256-GCM.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                lineHeight = 18.sp,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onExport,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Export", style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onImport,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Import", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            CardNote("Exporting without a passphrase creates a backup bound to this phone. Add a passphrase to make it portable to another device — you will need it to import.")
+        }
+    }
+}
+
+@Composable
+private fun ExportBackupDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String?) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var usePassphrase by remember { mutableStateOf(false) }
+    var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    val tooShort = usePassphrase && passphrase.isNotEmpty() && passphrase.length < 6
+    val mismatch = usePassphrase && passphrase.isNotEmpty() && passphrase != confirmPassphrase
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surface,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Text(
+                text = "Export encrypted backup",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Choose where to save an AES-256-GCM encrypted copy of your conversations.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { usePassphrase = !usePassphrase }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = usePassphrase, onCheckedChange = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Column {
+                        Text(
+                            text = "Protect with a passphrase",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = "Makes the backup portable to another device. Leave off to bind it to this phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (usePassphrase) {
+                    OutlinedTextField(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    OutlinedTextField(
+                        value = confirmPassphrase,
+                        onValueChange = { confirmPassphrase = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Confirm passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    if (tooShort) {
+                        Text(
+                            text = "Use at least 6 characters.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.error,
+                        )
+                    } else if (mismatch) {
+                        Text(
+                            text = "Passphrases do not match.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.error,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(if (usePassphrase && passphrase.length >= 6) passphrase else null) },
+                enabled = !usePassphrase || (passphrase.length >= 6 && passphrase == confirmPassphrase),
+            ) {
+                Text("Choose file", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun ImportBackupDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String?) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var passphrase by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surface,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Text(
+                text = "Import backup",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Restore messages from the selected encrypted file. If it was exported with a passphrase, enter it here. Leave blank for a backup made on this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Passphrase (optional)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(14.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(passphrase.ifBlank { null }) }) {
+                Text("Import", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }

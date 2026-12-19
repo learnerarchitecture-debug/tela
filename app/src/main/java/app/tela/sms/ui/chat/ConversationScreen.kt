@@ -107,6 +107,7 @@ fun ConversationScreen(
     onTogglePin: () -> Unit = {},
     onToggleMute: () -> Unit = {},
     isMuted: Boolean = false,
+    onOtpCopied: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -224,6 +225,7 @@ fun ConversationScreen(
                                     message = message,
                                     onCopyOtp = { code ->
                                         clipboard.setText(AnnotatedString(code))
+                                        onOtpCopied()
                                         scope.launch {
                                             snackbarHostState.showSnackbar("OTP copied to clipboard")
                                         }

@@ -2,6 +2,11 @@
 
 Status legend: ✅ done · 🟡 partial / alpha · 🔴 planned
 
+> **v2.0 is the current focus.** The full phased plan for the major v2.0 update (Vault 2.0
+> security, Flow 2.0 automation, MMS, on-device ML Shield, Tela Ledger and platform polish)
+> lives in **[V2_ROADMAP.md](V2_ROADMAP.md)**. The phases below are the shipped history that
+> v2.0 builds on.
+
 ## 1. Preview + updater — shipped (`v0.1.0-alpha01`)
 
 - ✅ Brand system, launcher icons, splash and Compose launch animation

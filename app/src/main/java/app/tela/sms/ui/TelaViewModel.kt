@@ -172,6 +172,16 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var shieldStats by mutableStateOf(ShieldLearning.stats(application))
         private set
 
+    /** When on, copied one-time codes are cleared from the clipboard after a delay. */
+    var clipboardGuardEnabled by mutableStateOf(
+        prefs.getBoolean(TelaPrefs.KEY_CLIPBOARD_GUARD_ENABLED, true),
+    )
+        private set
+    var clipboardGuardSeconds by mutableStateOf(
+        prefs.getInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, 60).coerceIn(15, 300),
+    )
+        private set
+
     private var lastBackgroundAt = 0L
     private var failedUnlockAttempts = 0
     private var lockoutUntil = 0L
@@ -419,6 +429,122 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         quietEndHour = safe
         getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
             .edit().putInt(TelaPrefs.KEY_QUIET_END_HOUR, safe).apply()
+    }
+
+    // ---- Clipboard OTP guard ----
+
+    fun updateClipboardGuardEnabled(enabled: Boolean) {
+        clipboardGuardEnabled = enabled
+        prefs.edit().putBoolean(TelaPrefs.KEY_CLIPBOARD_GUARD_ENABLED, enabled).apply()
+    }
+
+    fun updateClipboardGuardSeconds(seconds: Int) {
+        val safe = seconds.coerceIn(15, 300)
+        clipboardGuardSeconds = safe
+        prefs.edit().putInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, safe).apply()
+    }
+
+    private var clipboardClearJob: Job? = null
+
+    /**
+     * Best-effort clipboard guard: after a copied OTP, clears the clipboard once the
+     * configured delay elapses. Android may restrict background clipboard writes, so
+     * this is advisory rather than guaranteed.
+     */
+    fun protectClipboardOtp() {
+        if (!clipboardGuardEnabled) return
+        clipboardClearJob?.cancel()
+        clipboardClearJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(clipboardGuardSeconds * 1000L)
+            val clipboard = getApplication<Application>()
+                .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+        }
+    }
+
+    // ---- Security health ----
+
+    /** One row of the Security Health Dashboard. */
+    data class SecurityCheck(
+        val title: String,
+        val ok: Boolean,
+        val detail: String,
+        val fixLabel: String? = null,
+    )
+
+    /** Point-in-time security posture shown on the Settings health dashboard. */
+    fun securityChecks(): List<SecurityCheck> = buildList {
+        add(
+            SecurityCheck(
+                title = "App lock",
+                ok = appLockEnabled,
+                detail = if (appLockEnabled) {
+                    "Tela asks for a PIN or device screen lock before showing messages."
+                } else {
+                    "Messages are visible without a PIN."
+                },
+                fixLabel = if (appLockEnabled) null else "Turn on",
+            ),
+        )
+        add(
+            SecurityCheck(
+                title = "Hide notification content",
+                ok = hideNotificationContent,
+                detail = if (hideNotificationContent) {
+                    "Message text is hidden on the lock screen."
+                } else {
+                    "Notifications can show message text."
+                },
+                fixLabel = if (hideNotificationContent) null else "Turn on",
+            ),
+        )
+        add(
+            SecurityCheck(
+                title = "Hide OTP on lock screen",
+                ok = hideOtpOnLockScreen,
+                detail = if (hideOtpOnLockScreen) {
+                    "Verification codes are masked in notifications."
+                } else {
+                    "OTP notifications may reveal codes."
+                },
+                fixLabel = if (hideOtpOnLockScreen) null else "Turn on",
+            ),
+        )
+        add(
+            SecurityCheck(
+                title = "Clipboard OTP guard",
+                ok = clipboardGuardEnabled,
+                detail = if (clipboardGuardEnabled) {
+                    "Copied one-time codes clear automatically."
+                } else {
+                    "Copied OTPs stay on the clipboard."
+                },
+                fixLabel = if (clipboardGuardEnabled) null else "Turn on",
+            ),
+        )
+        add(
+            SecurityCheck(
+                title = "Tela Shield",
+                ok = shieldEnabled,
+                detail = if (shieldEnabled) {
+                    "Spam and fraud scanning is active."
+                } else {
+                    "Shield scanning is off."
+                },
+                fixLabel = if (shieldEnabled) null else "Turn on",
+            ),
+        )
+        add(
+            SecurityCheck(
+                title = "Encrypted backup",
+                ok = lastBackupLabel != null,
+                detail = if (lastBackupLabel != null) {
+                    "Latest backup ($lastBackupLabel) is encrypted."
+                } else {
+                    "No encrypted backup saved yet."
+                },
+            ),
+        )
     }
 
     // ---- Shield learning ----
@@ -1010,12 +1136,9 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         autoUpdateCheckStarted = false
     }
 
-    private fun writeBackupSnapshot(snapshot: List<Conversation>, passphrase: String?): File {
+    /** Builds the sealed backup envelope (device key or passphrase) for the stored conversations. */
+    private fun buildBackupEnvelope(snapshot: List<Conversation>, passphrase: String?): String {
         val app = getApplication<Application>()
-        val dir = BackupCodec.backupsDir(app).apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val file = File(dir, "tela-backup-$stamp.tela")
-
         val encryptedBackup = snapshot
             .filter { it.threadId != null }
             .map { conversation ->
@@ -1035,11 +1158,19 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         val payload = BackupFormat.encodePayload(encryptedBackup)
-        val envelope = if (!passphrase.isNullOrEmpty()) {
+        return if (!passphrase.isNullOrEmpty()) {
             BackupCodec.sealWithPassphrase(payload, passphrase.toCharArray())
         } else {
             BackupCodec.sealWithDeviceKey(app, payload)
         }
+    }
+
+    private fun writeBackupSnapshot(snapshot: List<Conversation>, passphrase: String?): File {
+        val app = getApplication<Application>()
+        val dir = BackupCodec.backupsDir(app).apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val file = File(dir, "tela-backup-$stamp.tela")
+        val envelope = buildBackupEnvelope(snapshot, passphrase)
         try {
             file.writeText(envelope)
         } catch (error: Exception) {
@@ -1048,6 +1179,94 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         }
         runCatching { BackupCodec.deleteLegacyPlaintextBackups(app) }
         return file
+    }
+
+    /**
+     * Exports the current conversations as an encrypted `.tela` file to a user-chosen
+     * location (Storage Access Framework). With a passphrase the file is portable to
+     * other devices; without one it is bound to this phone's Keystore key.
+     */
+    fun exportBackup(
+        uri: android.net.Uri,
+        passphrase: String?,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val app = getApplication<Application>()
+        if (conversations.none { it.threadId != null }) {
+            onResult(false, "There are no stored conversations to export yet.")
+            return
+        }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val envelope = buildBackupEnvelope(conversations.toList(), passphrase)
+                    app.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(envelope.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Could not open the destination file.")
+                }
+            }
+            outcome.onSuccess {
+                val scope = if (passphrase.isNullOrEmpty()) " (this device only)" else " (passphrase protected)"
+                onResult(true, "Encrypted backup exported$scope.")
+            }.onFailure { error ->
+                onResult(false, error.message ?: "Could not export the backup.")
+            }
+        }
+    }
+
+    /** Imports and restores messages from an encrypted `.tela` file the user selected. */
+    fun importBackup(
+        uri: android.net.Uri,
+        passphrase: String?,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val app = getApplication<Application>()
+        if (!smsReady) {
+            onResult(false, "Set Tela as your default SMS app and allow SMS permissions before importing.")
+            return
+        }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = app.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.readBytes().toString(Charsets.UTF_8)
+                    } ?: throw IllegalStateException("Could not open the selected file.")
+                    val payload = if (BackupCodec.needsPassphrase(raw)) {
+                        if (passphrase.isNullOrEmpty()) {
+                            throw IllegalArgumentException("This backup is protected with a passphrase.")
+                        }
+                        try {
+                            BackupCodec.openWithPassphrase(raw, passphrase.toCharArray())
+                        } catch (error: Exception) {
+                            throw IllegalArgumentException("Incorrect passphrase or the backup was tampered with.", error)
+                        }
+                    } else {
+                        BackupCodec.openWithDeviceKey(app, raw)
+                    }
+                    val toRestore = BackupFormat.decode(payload)
+                    if (toRestore.isEmpty()) {
+                        throw IllegalStateException("The selected file has no messages to restore.")
+                    }
+                    TelephonyRepository.restoreConversations(app, toRestore)
+                }
+            }
+            outcome.onSuccess { result ->
+                if (result.messagesRestored > 0) {
+                    TelephonyEvents.notifyChanged()
+                    val skipped = if (result.duplicatesSkipped > 0) {
+                        " (${result.duplicatesSkipped} duplicates skipped)"
+                    } else {
+                        ""
+                    }
+                    onResult(true, "Imported ${result.messagesRestored} messages$skipped.")
+                    refreshInbox()
+                } else {
+                    onResult(true, "Every message is already in your inbox (${result.duplicatesSkipped} skipped).")
+                }
+            }.onFailure { error ->
+                onResult(false, error.message ?: "Could not import the backup.")
+            }
+        }
     }
 
     /** True when the newest backup needs a passphrase rather than this device's key. */

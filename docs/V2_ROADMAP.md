@@ -1,0 +1,117 @@
+# Tela v2.0 — Master Plan
+
+**Goal:** a major, private, India-first update that keeps Tela's DNA — on-device, no cloud,
+no telemetry, no ads — while closing the biggest gaps (MMS), adding real automation, deepening
+security, and introducing on-device AI and a unique India feature.
+
+**Versioning:** v2.0 ships as `2.0.0-alphaNN` across phases, then `2.0.0` stable. Same release
+signing key as 0.3.x, so in-place auto-update works from 0.3.0 onward.
+
+**Effort tags:** S = days · M = 1–2 weeks · L = 3–6 weeks · XL = weeks+.
+
+**Honesty rule:** nothing is claimed until it is implemented and tested. Planned items below are
+clearly marked and never presented as shipped.
+
+---
+
+## Phase 1 — `2.0.0-alpha01`: Vault 2.0 Security + Search
+
+Builds directly on `SecureStore`, `BackupCodec`, `AppLockStore`, `InboxScreen`. High value,
+low risk, no new heavy dependencies except `androidx.biometric`.
+
+| Feature | What it does | Tags | Effort | Status |
+|---|---|---|---|---|
+| Encrypted export / import | Passphrase-protected `.tela` export to a file; import/restore on any device (PBKDF2 mode already exists) | Security + Portability | M | ✅ `2.0.0-alpha01` |
+| Clipboard OTP guard | Auto-clear copied OTP from clipboard after a user-chosen delay | Security | S | ✅ `2.0.0-alpha01` |
+| Security Health Dashboard | One-screen audit + score: lock on? backups encrypted? notifications hidden? one-tap fixes | Security | M | ✅ `2.0.0-alpha01` |
+| Biometric app lock | Fingerprint/face unlock via `androidx.biometric`, on top of PIN + device credential | Security | M | 🔴 next |
+| Per-thread & per-category lock | Gate OTP/Transactions or individual chats behind biometric/PIN | Security | L | 🔴 planned |
+| Per-thread `FLAG_SECURE` | Block screenshots/recents for sensitive threads only | Security | S | 🔴 planned |
+| Full-text search + filters | Search by sender/body/date/category/has-OTP; advanced filter chips | Essential | M | 🔴 planned |
+
+**Shipped in `2.0.0-alpha01`:** encrypted export/import, clipboard OTP guard, Security Health
+Dashboard. **Still in Phase 1:** biometric lock, per-thread/category lock, per-thread
+`FLAG_SECURE`, full-text search.
+
+**Phase 1 exit criteria:** biometric + PIN lock enforced; export/import round-trips an
+encrypted backup; health dashboard reflects real state; search filters real inbox; unit tests
+green; lint clean.
+
+---
+
+## Phase 2 — `2.0.0-alpha02`: Flow 2.0 Automation Engine
+
+The strongest automation story. Builds on `FlowAutomation`, `QuietHours`, `DraftStore`,
+`ThreadPrefs`, `SenderOverrides`.
+
+| Feature | What it does | Tags | Effort |
+|---|---|---|---|
+| User-defined rules (if/then) | "if sender X and body contains Y → label/archive/mute/auto-reply/notify/delete" | Automation | L |
+| Auto-reply & smart replies | Preset/custom replies per sender or keyword, sent via `SmsManager` | Automation | M |
+| Scheduled send + templates | Compose now / send later; saved message snippets | Automation | S |
+| Auto-labeling & smart categories | Rule- and ML-assisted classification | Automation | M |
+| Per-contact DND + archiving | Quiet hours per contact; hide threads without deleting | Automation | M |
+| Auto-clean by age/category | Extend OTP auto-delete to transactions/promotions | Automation | S |
+| Daily digest | Summarize important unread messages | Automation | M |
+
+**Exit criteria:** a user rule fires end-to-end; auto-reply and scheduled send work; archive
+hides without deleting; digest summarizes; tests green.
+
+---
+
+## Phase 3 — `2.0.0-alpha03`: MMS + Messaging Core
+
+Closes the #1 honest gap. The heaviest phase.
+
+| Feature | What it does | Tags | Effort |
+|---|---|---|---|
+| Real MMS | Send/receive/view/group MMS + Wi-Fi auto-download; `WAP_PUSH_DELIVER` decoding beyond the honest notice | Essential | XL |
+| Contact cards | Thread history + actions per contact | Essential | M |
+| Per-contact default SIM | Remember chosen SIM per contact | Essential | S |
+| On-device translation | Translate incoming regional-language SMS to English (ML Kit) | Unique | L |
+
+**Exit criteria:** MMS round-trips with another device; group MMS renders; translation runs
+offline; no regression to SMS; tests green.
+
+---
+
+## Phase 4 — `2.0.0-alpha04`: AI Shield + Tela Ledger
+
+The AI and unique-India story. Builds on `ShieldEngine`, `AdaptiveShield`, `LinkRiskAnalyzer`.
+
+| Feature | What it does | Tags | Effort |
+|---|---|---|---|
+| On-device ML model | Trained compact model (ExecuTorch/TFLite) behind `ShieldEngine` for ambiguous messages; offline, explainable | AI | XL |
+| Curated offline scam blocklist | Bundled known-scam patterns/numbers, refreshed via releases; no cloud | Unique | M |
+| One-tap fraud reporting | Pre-fill 1909 SMS; deep-link 1930 / cybercrime.gov.in / Chakshu with detected reasons | Essential | S |
+| Sender-spoofing heuristics | Flag DLT-header mismatches and first-seen high-risk senders | Security | M |
+| Tela Ledger | Parse bank/transaction SMS into private on-device spending insights, categories, budgets | Unique | L |
+
+**Exit criteria:** ML model improves on ambiguous cases without uploading; Ledger categorizes
+real bank SMS offline; blocklist ships; tests green.
+
+---
+
+## Phase 5 — `2.0.0`: Polish + Platform
+
+| Feature | What it does | Tags | Effort |
+|---|---|---|---|
+| Material You dynamic color | Android 12+ themed UI | Polish | S |
+| Home-screen widget | Recent messages / OTP widget | Platform | M |
+| Quick Settings tiles | Toggle Shield / app lock | Platform | S |
+| Accessibility | TalkBack + font scaling audit | Essential | M |
+| Localization framework | String externalization for future regional languages | Platform | M |
+| Wear OS companion (optional) | SMS on watch | Platform | L |
+
+**v2.0.0 stable exit criteria:** all phases integrated, device test matrix (Android 8–15,
+dual-SIM), privacy review, **GPL-3.0 license decision + `LICENSE` file**, signed release.
+
+---
+
+## Cross-cutting commitments
+
+- **Privacy:** every feature is on-device; no new network calls except MMS transport (carrier)
+  and optional ML Kit translation (bundled model). No analytics, ads, or cloud sync — ever.
+- **Honesty:** each phase's docs/README state exactly what is implemented vs planned.
+- **Quality:** every phase ships with unit tests, lint clean, a built APK, and updated docs.
+- **Compatibility:** same signing key; auto-update works across 0.3.x → 2.0.0.
