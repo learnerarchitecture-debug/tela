@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a problem with the Tela preview build
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Tela. Please do not include real SMS content, phone numbers or other personal data.
+        Security issues should be reported privately through the Security tab, not as a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Tela version
+      description: Shown in Settings or in the release file name.
+      placeholder: "0.1.0-alpha01"
+    validations:
+      required: true
+  - type: dropdown
+    id: build_type
+    attributes:
+      label: Build type
+      options:
+        - Release APK from GitHub Releases
+        - Debug APK (locally built or CI artifact)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Pixel 8, Android 15"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open Settings → Updates & source\n2. Tap Check for updates..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: Remove personal data before attaching.
+      render: text

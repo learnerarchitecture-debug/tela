@@ -1,0 +1,431 @@
+package app.tela.sms.ui.inbox
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.tela.sms.data.Conversation
+import app.tela.sms.data.InboxFilter
+import app.tela.sms.data.TelaCategory
+import app.tela.sms.ui.TelaViewModel
+import app.tela.sms.ui.components.CategoryBadge
+import app.tela.sms.ui.components.TelaAvatar
+import app.tela.sms.ui.components.TelaIconTile
+import app.tela.sms.ui.components.UnreadCountBadge
+
+@Composable
+fun InboxScreen(viewModel: TelaViewModel) {
+    var selectedFilter by rememberSaveable { mutableStateOf(InboxFilter.ALL) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showNewMessage by remember { mutableStateOf(false) }
+
+    val allConversations = viewModel.conversations
+    val filteredConversations = remember(allConversations.toList(), selectedFilter, searchQuery) {
+        allConversations
+            .filter { conversation ->
+                val matchesFilter = when (selectedFilter) {
+                    InboxFilter.ALL -> true
+                    InboxFilter.UNREAD -> conversation.unreadCount > 0
+                    else -> selectedFilter.categories?.contains(conversation.category) == true
+                }
+                val query = searchQuery.trim()
+                val matchesQuery = query.isEmpty() ||
+                    conversation.name.contains(query, ignoreCase = true) ||
+                    conversation.address.contains(query, ignoreCase = true) ||
+                    conversation.messages.any { it.body.contains(query, ignoreCase = true) }
+                matchesFilter && matchesQuery
+            }
+            .sortedWith(
+                compareByDescending<Conversation> { it.isPinned }
+                    .thenBy { allConversations.indexOf(it) },
+            )
+    }
+
+    val unreadTotal = allConversations.sumOf { it.unreadCount }
+    val subtitle = when {
+        allConversations.isEmpty() -> "No conversations yet"
+        unreadTotal > 0 -> "$unreadTotal unread  •  ${allConversations.size} conversations"
+        else -> "${allConversations.size} conversations  •  All caught up"
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 10.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TelaIconTile(
+                    modifier = Modifier.size(44.dp),
+                    cornerRadius = 14.dp,
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Messages",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    },
+                ) {
+                    Icon(
+                        imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (showSearch) "Close search" else "Search messages",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
+            if (showSearch) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    placeholder = { Text("Search messages, people, OTPs") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                )
+            }
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(InboxFilter.entries) { filter ->
+                    val selected = filter == selectedFilter
+                    FilterChip(
+                        selected = selected,
+                        onClick = { selectedFilter = filter },
+                        label = { Text(text = filter.label) },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                }
+            }
+
+            if (filteredConversations.isEmpty()) {
+                EmptyInbox(
+                    hasAnyConversations = allConversations.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    onReloadSample = {
+                        viewModel.reloadSampleInbox()
+                        selectedFilter = InboxFilter.ALL
+                        searchQuery = ""
+                    },
+                    onClearFilters = {
+                        selectedFilter = InboxFilter.ALL
+                        searchQuery = ""
+                        showSearch = false
+                    },
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(
+                        items = filteredConversations,
+                        key = { it.id },
+                    ) { conversation ->
+                        ConversationRow(
+                            conversation = conversation,
+                            onClick = { viewModel.openConversation(conversation.id) },
+                        )
+                    }
+                }
+            }
+        }
+
+        ExtendedFloatingActionButton(
+            onClick = { showNewMessage = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 18.dp),
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ) {
+            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("New message", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+
+    if (showNewMessage) {
+        NewMessageDialog(
+            onDismiss = { showNewMessage = false },
+            onCreate = { name, address ->
+                showNewMessage = false
+                viewModel.startConversation(name, address)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ConversationRow(
+    conversation: Conversation,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val borderColor = when (conversation.category) {
+        TelaCategory.FRAUD -> scheme.error.copy(alpha = 0.38f)
+        TelaCategory.SPAM -> scheme.tertiary.copy(alpha = 0.30f)
+        else -> scheme.outlineVariant.copy(alpha = 0.65f)
+    }
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        contentColor = scheme.onSurface,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TelaAvatar(
+                initials = conversation.initials,
+                colorIndex = conversation.avatarColorIndex,
+                size = 50.dp,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = conversation.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (conversation.isPinned) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned",
+                            tint = scheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = conversation.lastTimeLabel.ifEmpty { "Now" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (conversation.unreadCount > 0) scheme.primary else scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CategoryBadge(category = conversation.category, showIcon = false)
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Text(
+                        text = conversation.simLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (conversation.unreadCount > 0) {
+                        UnreadCountBadge(count = conversation.unreadCount)
+                    }
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = conversation.preview.ifEmpty { "New conversation — say hello." }.replace('\n', ' '),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (conversation.unreadCount > 0) scheme.onSurface else scheme.onSurfaceVariant,
+                    fontWeight = if (conversation.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyInbox(
+    hasAnyConversations: Boolean,
+    onReloadSample: () -> Unit,
+    onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        TelaIconTile(
+            modifier = Modifier.size(76.dp),
+            cornerRadius = 22.dp,
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            text = if (hasAnyConversations) "No messages match" else "Your inbox is clear",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = if (hasAnyConversations) {
+                "Try a different filter or search term."
+            } else {
+                "Clean Slate removed every message from this preview session. This is a safe place to start fresh."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        TextButton(onClick = if (hasAnyConversations) onClearFilters else onReloadSample) {
+            Text(if (hasAnyConversations) "Clear filters" else "Reload sample inbox")
+        }
+    }
+}
+
+@Composable
+private fun NewMessageDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, address: String) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var address by rememberSaveable { mutableStateOf("") }
+    val canStart = name.isNotBlank() || address.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New message") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Start a preview conversation. Real SMS compose connects when the Telephony engine lands.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Phone number") },
+                    placeholder = { Text("+91 ") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onCreate(name, address) },
+                enabled = canStart,
+            ) {
+                Text("Start chat")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+    )
+}

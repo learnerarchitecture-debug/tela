@@ -1,0 +1,29 @@
+# Android / Gradle
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+keystore.properties
+
+# Local toolchain (not part of the project)
+.tooling/
+
+# Release workflow scratch output
+release/
+
+# Logs
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db

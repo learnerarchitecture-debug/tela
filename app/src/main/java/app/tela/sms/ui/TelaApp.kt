@@ -1,0 +1,212 @@
+package app.tela.sms.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.tela.sms.data.TelaTab
+import app.tela.sms.ui.chat.ConversationScreen
+import app.tela.sms.ui.inbox.InboxScreen
+import app.tela.sms.ui.launch.TelaLaunchScreen
+import app.tela.sms.ui.onboarding.OnboardingScreen
+import app.tela.sms.ui.settings.SettingsScreen
+import app.tela.sms.ui.shield.ShieldScreen
+import app.tela.sms.ui.theme.LocalTelaDarkTheme
+import app.tela.sms.ui.theme.TelaTheme
+
+@Composable
+fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
+    var showLaunch by rememberSaveable { mutableStateOf(true) }
+
+    LaunchedEffect(viewModel.hasOnboarded) {
+        if (viewModel.hasOnboarded) viewModel.autoCheckForUpdates()
+    }
+
+    TelaTheme(themeMode = viewModel.themeMode) {
+        val darkTheme = LocalTelaDarkTheme.current
+        val view = LocalView.current
+
+        // Light icons on the dark launch screen; theme-aware icons everywhere else.
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            val lightIcons = showLaunch || darkTheme
+            controller.isAppearanceLightStatusBars = !lightIcons
+            controller.isAppearanceLightNavigationBars = !lightIcons
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            if (viewModel.hasOnboarded) {
+                TelaMain(viewModel)
+            } else {
+                OnboardingScreen(onFinish = viewModel::completeOnboarding)
+            }
+
+            // Launch overlay fades out to reveal onboarding or the inbox.
+            AnimatedVisibility(
+                visible = showLaunch,
+                enter = EnterTransition.None,
+                exit = fadeOut(animationSpec = tween(420)),
+            ) {
+                TelaLaunchScreen(onFinished = { showLaunch = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelaMain(viewModel: TelaViewModel) {
+    AnimatedContent(
+        targetState = viewModel.activeConversationId,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(animationSpec = tween(300)) { it / 3 } + fadeIn(tween(260))) togetherWith
+                    (slideOutHorizontally(animationSpec = tween(300)) { -it / 8 } + fadeOut(tween(220)))
+            } else {
+                (slideInHorizontally(animationSpec = tween(300)) { -it / 4 } + fadeIn(tween(260))) togetherWith
+                    (slideOutHorizontally(animationSpec = tween(300)) { it / 3 } + fadeOut(tween(220)))
+            }
+        },
+        label = "tela_main_navigation",
+    ) { activeId ->
+        if (activeId != null) {
+            val conversation = viewModel.conversations.firstOrNull { it.id == activeId }
+            if (conversation == null) {
+                LaunchedEffect(activeId) { viewModel.closeConversation() }
+            } else {
+                ConversationScreen(
+                    conversation = conversation,
+                    onBack = viewModel::closeConversation,
+                    onSend = viewModel::sendMessage,
+                    onTrustSender = { viewModel.trustSender(conversation.id) },
+                    onBlockSender = { viewModel.blockSender(conversation.id) },
+                )
+            }
+        } else {
+            MainTabs(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+private fun MainTabs(viewModel: TelaViewModel) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            TelaNavigationBar(
+                selected = viewModel.selectedTab,
+                onSelect = { viewModel.selectedTab = it },
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            when (viewModel.selectedTab) {
+                TelaTab.MESSAGES -> InboxScreen(viewModel = viewModel)
+                TelaTab.SHIELD -> ShieldScreen(
+                    viewModel = viewModel,
+                    onOpenConversation = { id ->
+                        viewModel.selectedTab = TelaTab.MESSAGES
+                        viewModel.openConversation(id)
+                    },
+                )
+                TelaTab.SETTINGS -> SettingsScreen(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+private data class TabSpec(val tab: TelaTab, val icon: ImageVector)
+
+@Composable
+private fun TelaNavigationBar(
+    selected: TelaTab,
+    onSelect: (TelaTab) -> Unit,
+) {
+    val tabs = listOf(
+        TabSpec(TelaTab.MESSAGES, Icons.Rounded.Sms),
+        TabSpec(TelaTab.SHIELD, Icons.Rounded.Shield),
+        TabSpec(TelaTab.SETTINGS, Icons.Rounded.Settings),
+    )
+    Column {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+        ) {
+            tabs.forEach { spec ->
+                NavigationBarItem(
+                    selected = selected == spec.tab,
+                    onClick = { onSelect(spec.tab) },
+                    icon = {
+                        Icon(
+                            imageVector = spec.icon,
+                            contentDescription = spec.tab.label,
+                        )
+                    },
+                    label = { Text(text = spec.tab.label) },
+                    alwaysShowLabel = true,
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

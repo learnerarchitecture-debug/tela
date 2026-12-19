@@ -1,0 +1,431 @@
+package app.tela.sms.updates
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import app.tela.sms.BuildConfig
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Tela updates are delivered as APK assets attached to GitHub Releases in the public
+ * repository [REPO_URL].
+ *
+ * The app checks GitHub over HTTPS, downloads a newer APK into app-private storage and
+ * then hands it to Android's package installer. Android always shows its own install
+ * confirmation screen; Tela never installs anything silently.
+ */
+data class UpdateRelease(
+    val tagName: String,
+    val name: String,
+    val notes: String,
+    val htmlUrl: String,
+    val publishedAt: String?,
+    val apkUrl: String?,
+    val apkName: String?,
+    val apkSize: Long,
+    val apkDigest: String?,
+    val apkIsDebug: Boolean = false,
+)
+
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+
+    data class UpToDate(
+        val currentVersion: String,
+        val latestTag: String?,
+        val message: String,
+    ) : UpdateState
+
+    data class Available(
+        val release: UpdateRelease,
+        val installable: Boolean = true,
+        val note: String? = null,
+    ) : UpdateState
+
+    data class Downloading(
+        val release: UpdateRelease,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+    ) : UpdateState {
+        val progress: Float?
+            get() = if (totalBytes > 0L) {
+                (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else {
+                null
+            }
+    }
+
+    data class ReadyToInstall(
+        val release: UpdateRelease,
+        val apkPath: String,
+        val needsInstallPermission: Boolean,
+    ) : UpdateState
+
+    data class Failed(val message: String) : UpdateState
+}
+
+object UpdateManager {
+
+    const val REPO_OWNER = "learnerarchitecture-debug"
+    const val REPO_NAME = "tela"
+    const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
+    const val RELEASES_URL = "$REPO_URL/releases"
+    const val RELEASES_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=20"
+    const val RELEASE_WORKFLOW_URL = "$REPO_URL/actions/workflows/release.yml"
+
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 25_000
+    private const val USER_AGENT = "Tela-Android/${BuildConfig.VERSION_NAME} (+$REPO_URL)"
+
+    /**
+     * Fetches the newest non-draft GitHub release. A null release means the repository
+     * has no published releases yet.
+     *
+     * All non-draft releases, including pre-releases, are considered so alpha and beta
+     * builds can be delivered through the same channel.
+     */
+    fun fetchLatestRelease(): Result<UpdateRelease?> {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = openConnection(RELEASES_API)
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                Result.success(null)
+            } else if (code !in 200..299) {
+                Result.failure(IOException(githubErrorMessage(code, body)))
+            } else {
+                val array = JSONArray(body)
+                val releases = buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        if (item.optBoolean("draft", false)) continue
+                        add(parseRelease(item, preferDebug = BuildConfig.DEBUG))
+                    }
+                }
+                Result.success(selectLatestRelease(releases))
+            }
+        } catch (error: Exception) {
+            Result.failure(IOException(error.message ?: "Could not reach GitHub.", error))
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /**
+     * Picks the highest semantic version from a list of releases.
+     *
+     * compareVersions(current, latest) returns a positive value when its first argument
+     * is newer than its second, which is exactly the Comparator contract used by
+     * maxWithOrNull.
+     */
+    fun selectLatestRelease(releases: List<UpdateRelease>): UpdateRelease? =
+        releases.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+
+    /**
+     * Parses one GitHub release JSON object. APK assets are preferred in this order:
+     * a `tela...` APK matching the running build channel, any APK matching the channel,
+     * a `tela...` APK, then any APK.
+     */
+    fun parseRelease(json: JSONObject, preferDebug: Boolean = BuildConfig.DEBUG): UpdateRelease {
+        val tag = json.optNonBlankString("tag_name") ?: json.optNonBlankString("name").orEmpty()
+        val apkAssets = buildList {
+            val assets = json.optJSONArray("assets") ?: return@buildList
+            for (index in 0 until assets.length()) {
+                val asset = assets.optJSONObject(index) ?: continue
+                val name = asset.optNonBlankString("name").orEmpty()
+                if (name.endsWith(".apk", ignoreCase = true)) add(asset)
+            }
+        }
+        val selected = apkAssets.firstOrNull { asset ->
+            val name = asset.optNonBlankString("name").orEmpty()
+            name.startsWith("tela", ignoreCase = true) && isDebugApkName(name) == preferDebug
+        } ?: apkAssets.firstOrNull { asset ->
+            isDebugApkName(asset.optNonBlankString("name").orEmpty()) == preferDebug
+        } ?: apkAssets.firstOrNull { asset ->
+            asset.optNonBlankString("name").orEmpty().startsWith("tela", ignoreCase = true)
+        } ?: apkAssets.firstOrNull()
+        val selectedName = selected?.optNonBlankString("name").orEmpty()
+
+        return UpdateRelease(
+            tagName = tag.ifBlank { "latest" },
+            name = json.optNonBlankString("name") ?: tag.ifBlank { "Tela update" },
+            notes = json.optNonBlankString("body")?.trim().orEmpty(),
+            htmlUrl = json.optNonBlankString("html_url") ?: RELEASES_URL,
+            publishedAt = json.optNonBlankString("published_at"),
+            apkUrl = selected?.optNonBlankString("browser_download_url"),
+            apkName = selected?.optNonBlankString("name"),
+            apkSize = selected?.optLong("size", 0L) ?: 0L,
+            apkDigest = selected?.optNonBlankString("digest"),
+            apkIsDebug = isDebugApkName(selectedName),
+        )
+    }
+
+    private fun JSONObject.optNonBlankString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() }
+    }
+
+    /** True when an APK file name marks it as a debug-channel build. */
+    fun isDebugApkName(name: String): Boolean =
+        name.contains("debug", ignoreCase = true)
+
+    /**
+     * Explains why a release cannot be installed over the running build, or returns
+     * null when the APK channel matches.
+     *
+     * Android only installs an update when the package name and signing key match the
+     * installed app. Debug builds use a different package id and debug key, so public
+     * release APKs cannot update them in place.
+     */
+    fun compatibilityNote(release: UpdateRelease, isDebugBuild: Boolean): String? {
+        if (release.apkUrl == null) {
+            return "This GitHub release does not include an APK asset yet."
+        }
+        if (isDebugBuild && !release.apkIsDebug) {
+            return "This debug build cannot install the production-signed release APK. Install a release build to receive in-app updates."
+        }
+        if (!isDebugBuild && release.apkIsDebug) {
+            return "The latest release only contains a debug APK, which cannot update this release build."
+        }
+        return null
+    }
+
+    /** Returns a positive number when [latest] is newer than [current]. */
+    fun compareVersions(current: String, latest: String): Int {
+        val (currentNumbers, currentPre) = splitVersion(current)
+        val (latestNumbers, latestPre) = splitVersion(latest)
+
+        val numericCount = maxOf(currentNumbers.size, latestNumbers.size)
+        for (index in 0 until numericCount) {
+            val currentPart = currentNumbers.getOrElse(index) { 0 }
+            val latestPart = latestNumbers.getOrElse(index) { 0 }
+            if (currentPart != latestPart) return currentPart.compareTo(latestPart)
+        }
+
+        // A final release is newer than any pre-release with the same numeric core.
+        if (currentPre.isEmpty() && latestPre.isEmpty()) return 0
+        if (currentPre.isEmpty()) return 1
+        if (latestPre.isEmpty()) return -1
+
+        val preCount = minOf(currentPre.size, latestPre.size)
+        for (index in 0 until preCount) {
+            val currentPart = currentPre[index]
+            val latestPart = latestPre[index]
+            val currentNumber = currentPart.toIntOrNull()
+            val latestNumber = latestPart.toIntOrNull()
+            val comparison = when {
+                currentNumber != null && latestNumber != null -> currentNumber.compareTo(latestNumber)
+                currentNumber != null -> -1 // numeric identifiers sort before text identifiers
+                latestNumber != null -> 1
+                else -> currentPart.compareTo(latestPart, ignoreCase = true)
+            }
+            if (comparison != 0) return comparison
+        }
+        return currentPre.size.compareTo(latestPre.size)
+    }
+
+    fun isUpdateAvailable(currentVersion: String, latestTag: String): Boolean =
+        compareVersions(currentVersion, latestTag) < 0
+
+    private fun splitVersion(version: String): Pair<List<Int>, List<String>> {
+        var value = version.trim().removePrefix("v").removePrefix("V")
+        value = value.removeSuffix("-debug")
+        val withoutBuild = value.substringBefore('+')
+        val core = withoutBuild.substringBefore('-')
+        val preRelease = withoutBuild.substringAfter('-', missingDelimiterValue = "")
+        val numbers = core.split('.').map { part ->
+            part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+        }
+        val preParts = if (preRelease.isBlank()) {
+            emptyList()
+        } else {
+            preRelease.split('.', '-').filter { it.isNotBlank() }
+        }
+        return numbers to preParts
+    }
+
+    fun downloadedApkFor(context: Context, release: UpdateRelease): File? {
+        val file = updateFile(context, release)
+        return file.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    /**
+     * Downloads the release APK into app-private storage. [onProgress] is invoked on
+     * the calling (background) thread with bytes downloaded and total bytes.
+     */
+    fun downloadReleaseApk(
+        context: Context,
+        release: UpdateRelease,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ): File {
+        val apkUrl = release.apkUrl
+            ?: throw IOException("This release does not include an APK yet. Publish one from the GitHub release workflow.")
+        val directory = File(context.filesDir, "updates").apply { mkdirs() }
+        val target = updateFile(context, release)
+        val part = File(directory, "${target.name}.part")
+        part.delete()
+
+        // Keep only the update currently being downloaded.
+        directory.listFiles()?.forEach { file ->
+            if (file != target && file != part) file.delete()
+        }
+
+        var connection: HttpURLConnection? = null
+        try {
+            connection = openConnectionFollowingRedirects(apkUrl)
+            connection.setRequestProperty("Accept", "application/octet-stream")
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw IOException("GitHub download failed with HTTP $code.")
+            }
+            val total = connection.contentLengthLong.takeIf { it > 0L } ?: release.apkSize
+            var downloaded = 0L
+            var lastReported = 0L
+            connection.inputStream.use { input ->
+                FileOutputStream(part).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw IOException("The update download was cancelled.")
+                        }
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastReported > 120L) {
+                            lastReported = now
+                            onProgress(downloaded, total)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            if (downloaded <= 0L) throw IOException("The downloaded update file was empty.")
+            onProgress(downloaded, if (total > 0L) total else downloaded)
+
+            release.apkDigest?.let { digest ->
+                val expected = digest.substringAfter("sha256:", "").trim().lowercase()
+                if (expected.isNotBlank()) {
+                    val actual = sha256(part)
+                    if (!actual.equals(expected, ignoreCase = true)) {
+                        part.delete()
+                        throw IOException("The update failed its SHA-256 integrity check. Nothing was installed.")
+                    }
+                }
+            }
+
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            return target
+        } finally {
+            connection?.disconnect()
+            if (part.exists()) part.delete()
+        }
+    }
+
+    fun canRequestPackageInstalls(context: Context): Boolean =
+        context.packageManager.canRequestPackageInstalls()
+
+    fun openInstallPermissionSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    /** Opens Android's package installer for the downloaded APK. */
+    fun installApk(context: Context, apk: File) {
+        val authority = "${context.packageName}.fileprovider"
+        val uri = FileProvider.getUriForFile(context, authority, apk)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.clipData = ClipData.newRawUri("apk", uri)
+        context.startActivity(intent)
+    }
+
+    private fun updateFile(context: Context, release: UpdateRelease): File {
+        val safeTag = release.tagName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
+        return File(File(context.filesDir, "updates"), "tela-$safeTag.apk")
+    }
+
+    private fun openConnection(url: String): HttpURLConnection {
+        requireHttps(url)
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = CONNECT_TIMEOUT_MS
+        connection.readTimeout = READ_TIMEOUT_MS
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", USER_AGENT)
+        return connection
+    }
+
+    private fun openConnectionFollowingRedirects(url: String): HttpURLConnection {
+        var currentUrl = url
+        repeat(6) {
+            requireHttps(currentUrl)
+            val connection = openConnection(currentUrl)
+            connection.instanceFollowRedirects = false
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank()) throw IOException("GitHub returned an empty redirect.")
+                currentUrl = URL(URL(currentUrl), location).toString()
+            } else {
+                return connection
+            }
+        }
+        throw IOException("Too many redirects while downloading the update.")
+    }
+
+    private fun requireHttps(url: String) {
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            throw IOException("Tela only downloads updates over HTTPS.")
+        }
+    }
+
+    private fun githubErrorMessage(code: Int, body: String): String {
+        val rateLimited = code == 403 && body.contains("rate limit", ignoreCase = true)
+        return when {
+            rateLimited -> "GitHub's API rate limit was reached. Try again in a little while."
+            code == 403 -> "GitHub refused the update request (HTTP 403)."
+            code == 404 -> "The Tela GitHub repository or release could not be found."
+            else -> "GitHub returned HTTP $code while checking for updates."
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+    }
+}

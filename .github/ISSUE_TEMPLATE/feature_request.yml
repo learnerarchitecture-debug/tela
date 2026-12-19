@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest an idea or improvement for Tela
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tela is currently a preview build. Please check the README status table and `docs/ROADMAP.md` first —
+        real SMS/MMS, Tela Vault encryption, app lock enforcement and the ML classifier are already planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the user need, especially for English-language SMS users in India.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Messaging UI
+        - Tela Shield (spam/fraud)
+        - Tela Vault / privacy / app lock
+        - Clean Slate / deletion / backups
+        - GitHub updater / releases
+        - Documentation / build / CI
+        - Telephony engine (planned)
+        - Other
+    validations:
+      required: true

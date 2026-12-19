@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- White speech bubble -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,33 H65 A13,13 0 0 1 78,46 V55 A13,13 0 0 1 65,68 H41 A13,13 0 0 1 28,55 V46 A13,13 0 0 1 41,33 Z" />
+    <!-- Curved tail -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M40,65 C39.5,71 37.5,77 34,82 C40.5,79.5 48,74.5 53,67 Z" />
+    <!-- Threaded t -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,40.5 L54,58 C54,63 57.8,65 64.2,62.4"
+        android:strokeColor="#FF0F1646"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M44.5,47.5 L64.5,47.5"
+        android:strokeColor="#FF0F1646"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.6" />
+    <!-- Saffron signal dot -->
+    <path
+        android:fillColor="#FFFF9A3D"
+        android:pathData="M76,26.5 m-5.2,0 a5.2,5.2 0 1,0 10.4,0 a5.2,5.2 0 1,0 -10.4,0" />
+</vector>

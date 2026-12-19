@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Tela app icon">
+  <defs>
+    <linearGradient id="telaBg" x1="4" y1="2" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#292EA6"/>
+      <stop offset="0.48" stop-color="#151B64"/>
+      <stop offset="1" stop-color="#0B6C7A"/>
+    </linearGradient>
+    <clipPath id="telaTile"><rect width="108" height="108" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#telaTile)">
+    <rect width="108" height="108" fill="url(#telaBg)"/>
+    <circle cx="89" cy="93" r="35" fill="#2FE3C8" opacity="0.20"/>
+    <circle cx="10" cy="8" r="32" fill="#745CFF" opacity="0.24"/>
+    <rect x="28" y="33" width="50" height="35" rx="13" fill="#FFFFFF"/>
+    <path d="M 40 65 C 39.5 71 37.5 77 34 82 C 40.5 79.5 48 74.5 53 67 Z" fill="#FFFFFF"/>
+    <path d="M 54 40.5 L 54 58 C 54 63 57.8 65 64.2 62.4" fill="none" stroke="#0F1646" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 44.5 47.5 L 64.5 47.5" fill="none" stroke="#0F1646" stroke-width="5.6" stroke-linecap="round"/>
+    <circle cx="76" cy="26.5" r="5.2" fill="#FF9A3D"/>
+  </g>
+</svg>

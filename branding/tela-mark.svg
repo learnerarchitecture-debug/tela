@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Tela mark">
+  <rect x="28" y="33" width="50" height="35" rx="13" fill="#FFFFFF"/>
+  <path d="M 40 65 C 39.5 71 37.5 77 34 82 C 40.5 79.5 48 74.5 53 67 Z" fill="#FFFFFF"/>
+  <path d="M 54 40.5 L 54 58 C 54 63 57.8 65 64.2 62.4" fill="none" stroke="#0F1646" stroke-width="5.6" stroke-linecap="round"/>
+  <path d="M 44.5 47.5 L 64.5 47.5" fill="none" stroke="#0F1646" stroke-width="5.6" stroke-linecap="round"/>
+  <circle cx="76" cy="26.5" r="5.2" fill="#FF9A3D"/>
+</svg>

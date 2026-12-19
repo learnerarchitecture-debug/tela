@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only downloaded update APKs are exposed through Tela's FileProvider. -->
+    <files-path
+        name="updates"
+        path="updates/" />
+</paths>

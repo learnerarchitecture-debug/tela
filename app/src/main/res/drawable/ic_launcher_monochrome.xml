@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome silhouette of the Tela mark for Android 13+ themed icons. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,33 H65 A13,13 0 0 1 78,46 V55 A13,13 0 0 1 65,68 H41 A13,13 0 0 1 28,55 V46 A13,13 0 0 1 41,33 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M40,65 C39.5,71 37.5,77 34,82 C40.5,79.5 48,74.5 53,67 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,40.5 L54,58 C54,63 57.8,65 64.2,62.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M44.5,47.5 L64.5,47.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.6" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M76,26.5 m-5.2,0 a5.2,5.2 0 1,0 10.4,0 a5.2,5.2 0 1,0 -10.4,0" />
+</vector>
