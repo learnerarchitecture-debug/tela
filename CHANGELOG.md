@@ -13,6 +13,25 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [2.0.0-alpha03] — 2026-12-19
+
+Modern SMS notifications.
+
+### Changed
+
+- **MessagingStyle notifications:** incoming SMS now render as a modern conversational
+  notification (chat bubble from the sender with timestamp, branded colour) instead of the
+  plain big-text style. Quick actions (Mark read / Delete / Not spam) and OTP lock-screen
+  masking are preserved.
+- The existing **"Hide message previews"** option now governs the conversation preview: with
+  previews on, the message body appears in the chat bubble; with previews off, only the sender
+  and "New message" are shown.
+
+### Known limitations
+
+- Notification rendering varies by launcher/OEM; verify on-device. MMS notifications remain the
+  honest "not supported yet" notice until Phase 3.
+
 ## [2.0.0-alpha02] — 2026-12-19
 
 Phase 1 "Vault 2.0" completion: biometric app lock and per-thread security. SMS
@@ -240,7 +259,8 @@ First runnable preview slice. **Not a working SMS app yet.**
 - No open-source license file yet; GPL-3.0 is planned from v1.1.
 - Debug builds can check updates but cannot install production-signed release APKs.
 
-[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v2.0.0-alpha02...HEAD
+[Unreleased]: https://github.com/learnerarchitecture-debug/tela/compare/v2.0.0-alpha03...HEAD
+[2.0.0-alpha03]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v2.0.0-alpha03
 [2.0.0-alpha02]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v2.0.0-alpha02
 [2.0.0-alpha01]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v2.0.0-alpha01
 [0.3.0-alpha02]: https://github.com/learnerarchitecture-debug/tela/releases/tag/v0.3.0-alpha02

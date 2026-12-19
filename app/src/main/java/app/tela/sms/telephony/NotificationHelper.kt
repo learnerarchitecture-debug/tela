@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import app.tela.sms.MainActivity
 import app.tela.sms.R
 import app.tela.sms.data.TelaCategory
@@ -64,12 +65,30 @@ object NotificationHelper {
             else -> body
         }
         val contentIntent = openThreadPendingIntent(context, threadId)
+
+        // Modern conversational notification (MessagingStyle): the message renders as a chat
+        // bubble from the sender with a timestamp, like native messaging apps. The preview
+        // setting still governs whether the body or a masked "New message" is shown.
+        val conversationUser = Person.Builder()
+            .setName("You")
+            .setKey("tela-user")
+            .build()
+        val senderPerson = Person.Builder()
+            .setName(title)
+            .setKey(address.ifBlank { title })
+            .setImportant(true)
+            .build()
+        val conversation = NotificationCompat.MessagingStyle(conversationUser)
+            .setConversationTitle(title)
+            .addMessage(privateText, timestamp, senderPerson)
+
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_tela)
             .setColor(BRAND_INDIGO)
+            .setColorized(true)
             .setContentTitle(title)
             .setContentText(privateText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(privateText))
+            .setStyle(conversation)
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
