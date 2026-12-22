@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
@@ -55,10 +56,12 @@ import app.tela.sms.data.TelaTab
 import app.tela.sms.ui.chat.ConversationScreen
 import app.tela.sms.ui.inbox.InboxScreen
 import app.tela.sms.ui.launch.TelaLaunchScreen
+import app.tela.sms.ui.ledger.LedgerScreen
 import app.tela.sms.ui.onboarding.OnboardingScreen
 import app.tela.sms.ui.security.AppLockScreen
 import app.tela.sms.ui.settings.SettingsScreen
 import app.tela.sms.ui.shield.ShieldScreen
+import app.tela.sms.telephony.TelephonyRepository
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
 import app.tela.sms.ui.theme.TelaTheme
 
@@ -188,6 +191,12 @@ private fun TelaMain(viewModel: TelaViewModel) {
                             subscriptionId = conversation.subscriptionId,
                         )
                     },
+                    activeSims = TelephonyRepository.activeSims(viewModel.getApplication<android.app.Application>()),
+                    contactSim = viewModel.contactSim(conversation.address),
+                    isTrustedSender = viewModel.isSenderTrusted(conversation.address),
+                    onSetContactSim = { subId -> viewModel.setContactSim(conversation.address, subId) },
+                    onClearContactSim = { viewModel.clearContactSim(conversation.address) },
+                    fraudReport = viewModel.fraudReport(conversation.id),
                 )
             }
         } else {
@@ -234,6 +243,7 @@ private fun MainTabs(
                         viewModel.openConversation(id)
                     },
                 )
+                TelaTab.LEDGER -> LedgerScreen(viewModel = viewModel)
                 TelaTab.SETTINGS -> SettingsScreen(viewModel = viewModel, smsActions = smsActions)
             }
         }
@@ -250,6 +260,7 @@ private fun TelaNavigationBar(
     val tabs = listOf(
         TabSpec(TelaTab.MESSAGES, Icons.Rounded.Sms),
         TabSpec(TelaTab.SHIELD, Icons.Rounded.Shield),
+        TabSpec(TelaTab.LEDGER, Icons.Rounded.AccountBalanceWallet),
         TabSpec(TelaTab.SETTINGS, Icons.Rounded.Settings),
     )
     Column {

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.NotificationsPaused
@@ -340,6 +341,70 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
                 }
             }
         }
+    }
+
+    // ---- Flow history ----
+    SettingDivider()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        RowIcon(icon = Icons.Rounded.History)
+        Spacer(modifier = Modifier.width(11.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Flow history",
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = "Encrypted local record of the last 100 Flow rule firings. Sender and a short message preview are stored; full bodies are not.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = viewModel.flowHistoryEnabled, onCheckedChange = { viewModel.updateFlowHistoryEnabled(it) })
+    }
+    if (viewModel.flowHistoryEnabled && viewModel.flowHistory.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(8.dp))
+        viewModel.flowHistory.reversed().take(10).forEach { entry ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.ruleName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${entry.sender} • ${entry.actions.joinToString(", ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (entry.messageDeleted) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteForever,
+                        contentDescription = null,
+                        tint = scheme.error,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = { viewModel.clearFlowHistory() }) {
+            Text("Clear history")
+        }
+    } else if (viewModel.flowHistoryEnabled) {
+        Text(
+            text = "No Flow rule firings recorded yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
     }
 
     if (showNewTemplate || editingTemplate != null) {

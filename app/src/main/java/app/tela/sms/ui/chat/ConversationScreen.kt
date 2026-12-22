@@ -1,5 +1,6 @@
 package app.tela.sms.ui.chat
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.NotificationsPaused
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sms
@@ -82,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -101,20 +104,26 @@ import androidx.compose.ui.unit.sp
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.DetectedLink
+import app.tela.sms.data.FraudReportBuilder
 import app.tela.sms.data.LinkDetector
 import app.tela.sms.data.LinkSafetyReport
 import app.tela.sms.data.LinkShield
 import app.tela.sms.data.LinkVerdict
 import app.tela.sms.data.Message
+import app.tela.sms.data.MessageAttachment
 import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.telephony.MmsParts
 import app.tela.sms.telephony.QuietHours
 import app.tela.sms.telephony.SenderOverrides
+import app.tela.sms.telephony.SimInfo
 import app.tela.sms.telephony.TelephonyFormatting
 import app.tela.sms.telephony.automation.ContactDnd
 import app.tela.sms.telephony.automation.MessageTemplate
 import app.tela.sms.ui.components.CategoryBadge
+import app.tela.sms.ui.components.FraudReportDialog
 import app.tela.sms.ui.components.TelaAvatar
+import app.tela.sms.ui.contact.ContactCardDialog
 import app.tela.sms.ui.theme.CategoryTone
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
 import app.tela.sms.ui.theme.categoryTone
@@ -151,12 +160,22 @@ fun ConversationScreen(
     templates: List<MessageTemplate> = emptyList(),
     scheduledCount: Int = 0,
     onSchedule: (String, Long) -> Boolean = { _, _ -> false },
+    activeSims: List<SimInfo> = emptyList(),
+    contactSim: Int? = null,
+    isTrustedSender: Boolean = false,
+    onSetContactSim: (Int) -> Unit = {},
+    onClearContactSim: () -> Unit = {},
+    fraudReport: FraudReportBuilder.Report? = null,
 ) {
     BackHandler(onBack = onBack)
 
     var showTemplates by remember { mutableStateOf(false) }
     var showSchedule by remember { mutableStateOf(false) }
     var showDnd by remember { mutableStateOf(false) }
+    var showContactCard by remember { mutableStateOf(false) }
+    var showFraudReport by remember { mutableStateOf(false) }
+    var pendingAttachment by remember { mutableStateOf<MessageAttachment?>(null) }
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -219,6 +238,7 @@ fun ConversationScreen(
                         onToggleSecure = onToggleSecure,
                         onToggleArchive = onToggleArchive,
                         onOpenDnd = { showDnd = true },
+                        onOpenContactCard = { showContactCard = true },
                     )
                 },
                 bottomBar = {
@@ -255,6 +275,11 @@ fun ConversationScreen(
                             conversation = conversation,
                             onTrustSender = onTrustSender,
                             onBlockSender = onBlockSender,
+                            onReportFraud = if (fraudReport != null && conversation.category == TelaCategory.FRAUD) {
+                                { showFraudReport = true }
+                            } else {
+                                null
+                            },
                         )
                     }
 
@@ -286,6 +311,7 @@ fun ConversationScreen(
                                         }
                                     },
                                     onRetry = { onRetryMessage(message.id) },
+                                    onOpenAttachment = { attachment -> pendingAttachment = attachment },
                                 )
                             }
                         }
@@ -330,6 +356,50 @@ fun ConversationScreen(
             },
         )
     }
+
+    if (showContactCard) {
+        ContactCardDialog(
+            conversation = conversation,
+            activeSims = activeSims,
+            contactSim = contactSim,
+            isTrusted = isTrustedSender,
+            onTrustSender = onTrustSender,
+            onBlockSender = onBlockSender,
+            onSetSim = onSetContactSim,
+            onClearSim = onClearContactSim,
+            onOpenDnd = { showDnd = true },
+            onDismiss = { showContactCard = false },
+        )
+    }
+
+    val report = fraudReport
+    if (showFraudReport && report != null) {
+        FraudReportDialog(
+            report = report,
+            onDismiss = { showFraudReport = false },
+        )
+    }
+
+    val attachment = pendingAttachment
+    if (attachment != null) {
+        MmsOpenDialog(
+            attachment = attachment,
+            onDismiss = { pendingAttachment = null },
+            onOpen = { selected ->
+                pendingAttachment = null
+                openMmsAttachment(context, selected)
+            },
+        )
+    }
+}
+
+private fun openMmsAttachment(context: android.content.Context, attachment: MessageAttachment) {
+    val uri = MmsParts.openableUri(context, attachment) ?: return
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, attachment.contentType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(intent) }
 }
 
 @Composable
@@ -345,6 +415,7 @@ private fun ConversationTopBar(
     onToggleSecure: () -> Unit,
     onToggleArchive: () -> Unit,
     onOpenDnd: () -> Unit,
+    onOpenContactCard: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
@@ -364,11 +435,17 @@ private fun ConversationTopBar(
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            TelaAvatar(
-                initials = conversation.initials,
-                colorIndex = conversation.avatarColorIndex,
-                size = 40.dp,
-            )
+            Surface(
+                onClick = onOpenContactCard,
+                shape = CircleShape,
+                color = androidx.compose.ui.graphics.Color.Transparent,
+            ) {
+                TelaAvatar(
+                    initials = conversation.initials,
+                    colorIndex = conversation.avatarColorIndex,
+                    size = 40.dp,
+                )
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -456,6 +533,19 @@ private fun ConversationTopBar(
                         },
                     )
                     DropdownMenuItem(
+                        text = { Text("Contact card & SIM") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onOpenContactCard()
+                        },
+                    )
+                    DropdownMenuItem(
                         text = {
                             Text(
                                 if (contactDndActive) "Contact DND: on…" else "Silence this contact…",
@@ -483,6 +573,7 @@ private fun SafetyBanner(
     conversation: Conversation,
     onTrustSender: () -> Unit,
     onBlockSender: () -> Unit,
+    onReportFraud: (() -> Unit)? = null,
 ) {
     val dark = LocalTelaDarkTheme.current
     val tone = categoryTone(conversation.category, dark)
@@ -557,6 +648,15 @@ private fun SafetyBanner(
                         fontWeight = FontWeight.Bold,
                     )
                 }
+                onReportFraud?.let {
+                    TextButton(onClick = it) {
+                        Text(
+                            text = "Report fraud",
+                            color = tone.content,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
             }
         }
     }
@@ -585,6 +685,7 @@ private fun MessageBubble(
     message: Message,
     onCopyOtp: (String) -> Unit,
     onRetry: () -> Unit,
+    onOpenAttachment: ((MessageAttachment) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val outgoing = message.isOutgoing
@@ -788,6 +889,18 @@ private fun MessageBubble(
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
+                        }
+                    }
+
+                    if (message.hasAttachments && onOpenAttachment != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        message.attachments.forEach { attachment ->
+                            MmsAttachmentView(
+                                attachment = attachment,
+                                outgoing = outgoing,
+                                onOpen = onOpenAttachment!!,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
 

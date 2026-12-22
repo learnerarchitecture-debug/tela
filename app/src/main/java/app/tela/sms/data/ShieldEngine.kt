@@ -220,6 +220,22 @@ object ShieldEngine {
             fraudScore += linkReport.score
             reasons += linkReport.reasons
         }
+        // When this is a doorstep delivery code from a registered header, "share OTP"
+        // is expected and should not count as fraud. Filter those blocklist matches out.
+        val blocklistMatches = if (legitimateDeliveryCode) {
+            ScamBlocklist.match(sender, body).filterNot { it.reason.contains("otp", ignoreCase = true) }
+        } else {
+            ScamBlocklist.match(sender, body)
+        }
+        if (blocklistMatches.isNotEmpty()) {
+            fraudScore += blocklistMatches.sumOf { it.points }
+            reasons += blocklistMatches.map { it.reason }
+        }
+        val spoof = SpoofDetector.analyze(sender, body, isContact)
+        if (spoof.score > 0) {
+            fraudScore += spoof.score
+            reasons += spoof.reasons
+        }
         if (linkReport.urls.isNotEmpty() && effectiveFraud.any {
                 it.first in setOf("kyc", "kyc update", "disconnected", "disconnection", "electricity bill", "refund", "loan approved")
             }
@@ -234,7 +250,10 @@ object ShieldEngine {
             fraudScore += 20
         }
 
-        val hardFraud = linkReport.score >= 20 || effectiveFraud.any { it.first in hardFraudSignals }
+        val hardFraud = linkReport.score >= 20 ||
+            blocklistMatches.any { it.hard } ||
+            spoof.hard ||
+            effectiveFraud.any { it.first in hardFraudSignals }
         val adaptiveDelta = when {
             adaptiveAdjustment.total > 0 -> adaptiveAdjustment.total
             hardFraud -> 0

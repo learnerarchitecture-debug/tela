@@ -17,9 +17,13 @@ import app.tela.sms.data.CleanSlateResult
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
+import app.tela.sms.data.FraudReportBuilder
+import app.tela.sms.data.LedgerSummary
+import app.tela.sms.data.LedgerTransaction
 import app.tela.sms.data.Message
 import app.tela.sms.data.ShieldFeedback
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.data.TelaLedger
 import app.tela.sms.data.TelaTab
 import app.tela.sms.data.ThemeMode
 import app.tela.sms.data.dominantCategory
@@ -30,6 +34,7 @@ import app.tela.sms.security.BackupFormat
 import app.tela.sms.security.BackupMessage
 import app.tela.sms.security.SecureStore
 import app.tela.sms.telephony.CategoryDeleteResult
+import app.tela.sms.telephony.ContactSimStore
 import app.tela.sms.telephony.DraftStore
 import app.tela.sms.telephony.FlowAutomation
 import app.tela.sms.telephony.NotificationHelper
@@ -48,6 +53,8 @@ import app.tela.sms.telephony.automation.AutomationJson
 import app.tela.sms.telephony.automation.AutomationRule
 import app.tela.sms.telephony.automation.ContactDnd
 import app.tela.sms.telephony.automation.ContactDndStore
+import app.tela.sms.telephony.automation.FlowHistoryEntry
+import app.tela.sms.telephony.automation.FlowHistoryStore
 import app.tela.sms.telephony.automation.MessageTemplate
 import app.tela.sms.telephony.automation.RuleStore
 import app.tela.sms.telephony.automation.ScheduledMessage
@@ -197,6 +204,13 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var contactDndMap by mutableStateOf<Map<String, ContactDnd>>(emptyMap())
         private set
+    /** Per-contact default SIM choices, keyed by SenderOverrides.normalizeKey(address). */
+    var contactSimOverrides by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+    var flowHistoryEnabled by mutableStateOf(false)
+        private set
+    var flowHistory by mutableStateOf<List<FlowHistoryEntry>>(emptyList())
+        private set
     var digestEnabled by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, false))
         private set
     var digestHour by mutableStateOf(prefs.getInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, 18).coerceIn(0, 23))
@@ -258,6 +272,9 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             scheduledMessages = loaded.scheduled
             automationRules = loaded.rules
             contactDndMap = loaded.dnd
+            contactSimOverrides = runCatching { ContactSimStore.all(application) }.getOrDefault(emptyMap())
+            flowHistoryEnabled = runCatching { FlowHistoryStore.isEnabled(application) }.getOrDefault(false)
+            flowHistory = runCatching { FlowHistoryStore.all(application) }.getOrDefault(emptyList())
         }
         viewModelScope.launch {
             TelephonyEvents.changes.collect {
@@ -746,16 +763,23 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                Triple(
-                    runCatching { ScheduledStore.all(app).sortedBy { it.sendAtEpochMs } }
+                AutomationSnapshot(
+                    templates = templates,
+                    scheduled = runCatching { ScheduledStore.all(app).sortedBy { it.sendAtEpochMs } }
                         .getOrDefault(emptyList()),
-                    runCatching { RuleStore.all(app) }.getOrDefault(emptyList()),
-                    runCatching { ContactDndStore.all(app) }.getOrDefault(emptyMap()),
+                    rules = runCatching { RuleStore.all(app) }.getOrDefault(emptyList()),
+                    dnd = runCatching { ContactDndStore.all(app) }.getOrDefault(emptyMap()),
+                    contactSim = runCatching { ContactSimStore.all(app) }.getOrDefault(emptyMap()),
+                    flowHistoryEnabled = runCatching { FlowHistoryStore.isEnabled(app) }.getOrDefault(false),
+                    flowHistory = runCatching { FlowHistoryStore.all(app) }.getOrDefault(emptyList()),
                 )
             }
-            scheduledMessages = loaded.first
-            automationRules = loaded.second
-            contactDndMap = loaded.third
+            scheduledMessages = loaded.scheduled
+            automationRules = loaded.rules
+            contactDndMap = loaded.dnd
+            contactSimOverrides = loaded.contactSim
+            flowHistoryEnabled = loaded.flowHistoryEnabled
+            flowHistory = loaded.flowHistory
             archivedThreadIds = ThreadPrefs.archivedThreadIds(app)
             mutedThreadIds = ThreadPrefs.mutedThreadIds(app)
         }
@@ -830,12 +854,24 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             actionNotice = "Scheduled message limit reached (${AutomationJson.MAX_SCHEDULED})."
             return false
         }
+        val resolvedSubscriptionId = if (subscriptionId >= 0) {
+            subscriptionId
+        } else {
+            runCatching {
+                ContactSimStore.resolve(
+                    context = app,
+                    address = address.trim(),
+                    threadSubscriptionId = -1,
+                    defaultSubscriptionId = TelephonyPermissions.defaultSmsSubscriptionId(app),
+                )
+            }.getOrDefault(-1)
+        }
         val message = ScheduledMessage(
             id = UUID.randomUUID().toString(),
             address = address.trim(),
             body = trimmedBody,
             sendAtEpochMs = atEpochMs,
-            subscriptionId = subscriptionId,
+            subscriptionId = resolvedSubscriptionId,
         )
         scheduledMessages = (scheduledMessages + message).sortedBy { it.sendAtEpochMs }
         viewModelScope.launch {
@@ -942,6 +978,81 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             null
         }
+    }
+
+    // Per-contact default SIM
+
+    fun contactSim(address: String): Int? =
+        contactSimOverrides[SenderOverrides.normalizeKey(address)]?.takeIf { it >= 0 }
+
+    fun isSenderTrusted(address: String): Boolean =
+        SenderOverrides.isTrusted(getApplication<Application>(), address)
+
+    fun setContactSim(address: String, subscriptionId: Int) {
+        val app = getApplication<Application>()
+        if (subscriptionId < 0) {
+            actionNotice = "Choose an active SIM first."
+            return
+        }
+        runCatching { ContactSimStore.set(app, address, subscriptionId) }
+        contactSimOverrides = runCatching { ContactSimStore.all(app) }.getOrDefault(contactSimOverrides)
+        val label = TelephonyRepository.simLabel(app, subscriptionId)
+        actionNotice = "New messages to this contact will use $label."
+    }
+
+    fun clearContactSim(address: String) {
+        val app = getApplication<Application>()
+        runCatching { ContactSimStore.remove(app, address) }
+        contactSimOverrides = runCatching { ContactSimStore.all(app) }.getOrDefault(contactSimOverrides)
+        actionNotice = "This contact will follow the thread / default SIM again."
+    }
+
+    // Emergency lock
+
+    /**
+     * Immediately locks Tela when a PIN lock is configured. Also closes the open
+     * conversation and clears the clipboard as a best-effort privacy measure.
+     */
+    fun emergencyLock() {
+        if (!appLockEnabled) {
+            actionNotice = "Set a PIN lock first, then Emergency lock will work instantly."
+            return
+        }
+        activeConversationId = null
+        clipboardClearJob?.cancel()
+        runCatching {
+            val clipboard = getApplication<Application>()
+                .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+        }
+        isLocked = true
+        unlockError = null
+        actionNotice = "Tela locked."
+    }
+
+    // Flow history
+
+    fun updateFlowHistoryEnabled(enabled: Boolean) {
+        val app = getApplication<Application>()
+        runCatching { FlowHistoryStore.setEnabled(app, enabled) }
+        flowHistoryEnabled = runCatching { FlowHistoryStore.isEnabled(app) }.getOrDefault(enabled)
+        flowHistory = if (enabled) {
+            runCatching { FlowHistoryStore.all(app) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        actionNotice = if (enabled) {
+            "Flow history on: the last 100 rule firings stay encrypted on this phone."
+        } else {
+            "Flow history off and deleted."
+        }
+    }
+
+    fun clearFlowHistory() {
+        val app = getApplication<Application>()
+        runCatching { FlowHistoryStore.clear(app) }
+        flowHistory = emptyList()
+        actionNotice = "Flow history cleared."
     }
 
     // Rules
@@ -1181,12 +1292,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
+                    val subscriptionId = ContactSimStore.resolve(
+                        context = app,
+                        address = current.address,
+                        threadSubscriptionId = current.subscriptionId,
+                        defaultSubscriptionId = TelephonyPermissions.defaultSmsSubscriptionId(app),
+                    )
                     TelephonyRepository.sendSms(
                         context = app,
                         address = current.address,
                         body = trimmed,
                         existingThreadId = current.threadId,
-                        requestedSubscriptionId = current.subscriptionId,
+                        requestedSubscriptionId = subscriptionId,
                     )
                 }
             }
@@ -1250,12 +1367,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     messageId.removePrefix("sms-").toLongOrNull()
                         ?.takeIf { messageId.startsWith("sms-") && it > 0L }
                         ?.let { runCatching { TelephonyRepository.deleteMessage(app, it) } }
+                    val subscriptionId = ContactSimStore.resolve(
+                        context = app,
+                        address = current.address,
+                        threadSubscriptionId = current.subscriptionId,
+                        defaultSubscriptionId = TelephonyPermissions.defaultSmsSubscriptionId(app),
+                    )
                     TelephonyRepository.sendSms(
                         context = app,
                         address = current.address,
                         body = message.body,
                         existingThreadId = current.threadId,
-                        requestedSubscriptionId = current.subscriptionId,
+                        requestedSubscriptionId = subscriptionId,
                     )
                 }
             }
@@ -1791,6 +1914,33 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun categoryCounts(): Map<TelaCategory, Int> =
         TelaCategory.entries.associateWith { category -> conversations.count { it.category == category } }
 
+    // ---- Tela Ledger ----
+
+    fun ledgerTransactions(): List<LedgerTransaction> =
+        runCatching { TelaLedger.parse(conversations.toList()) }.getOrDefault(emptyList())
+
+    fun ledgerSummary(): LedgerSummary =
+        runCatching { TelaLedger.summarize(ledgerTransactions()) }
+            .getOrDefault(LedgerSummary("", 0.0, 0.0, emptyMap(), 0))
+
+    // ---- Fraud reporting ----
+
+    fun fraudReport(conversationId: String): FraudReportBuilder.Report? {
+        val conversation = conversations.firstOrNull { it.id == conversationId } ?: return null
+        val latest = conversation.messages.lastOrNull { !it.isOutgoing }
+            ?: conversation.messages.lastOrNull()
+            ?: return null
+        return FraudReportBuilder.build(
+            sender = conversation.address,
+            body = latest.body,
+            category = conversation.category,
+            shieldReasons = listOfNotNull(conversation.categoryReason)
+                .flatMap { it.split('•').map(String::trim) }
+                .filter { it.isNotEmpty() },
+            receivedAt = latest.timestamp,
+        )
+    }
+
     // ---- Signed update channel ----
 
     fun updateAutoDownloadSetting(enabled: Boolean) {
@@ -1970,5 +2120,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val scheduled: List<ScheduledMessage>,
         val rules: List<AutomationRule>,
         val dnd: Map<String, ContactDnd>,
+        val contactSim: Map<String, Int> = emptyMap(),
+        val flowHistoryEnabled: Boolean = false,
+        val flowHistory: List<FlowHistoryEntry> = emptyList(),
     )
 }

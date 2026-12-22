@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
@@ -100,6 +101,7 @@ fun InboxScreen(
                 val matchesFilter = when (selectedFilter) {
                     InboxFilter.ALL -> true
                     InboxFilter.UNREAD -> conversation.unreadCount > 0
+                    InboxFilter.MMS -> conversation.hasMms
                     else -> selectedFilter.categories?.contains(conversation.category) == true
                 }
                 val query = searchQuery.trim()
@@ -412,6 +414,15 @@ private fun ConversationRow(
                             contentDescription = "Contact DND on",
                             tint = scheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    if (conversation.hasMms) {
+                        Icon(
+                            imageVector = Icons.Rounded.InsertDriveFile,
+                            contentDescription = "Has MMS",
+                            tint = scheme.primary,
+                            modifier = Modifier.size(12.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                     }

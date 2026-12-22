@@ -443,6 +443,21 @@ object LinkShield {
         )
     }
 
+    /** Public name of the official brand for a URL, or null when the host is unknown. */
+    fun brandForUrl(url: String): String? {
+        val host = hostOf(url)
+        return matchOfficial(host)?.name
+    }
+
+    /** Public name of the official brand for an email-style or bare domain, or null. */
+    fun brandForDomain(domain: String): String? = matchOfficial(domain.lowercase().trimEnd('.'))?.name
+
+    private fun hostOf(url: String): String {
+        val normalized = normalizeUrl(url)
+        val uri = runCatching { URI(normalized) }.getOrNull()
+        return (uri?.host ?: LinkDetector.domainOf(normalized)).lowercase().trimEnd('.')
+    }
+
     private fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim()
         return when {

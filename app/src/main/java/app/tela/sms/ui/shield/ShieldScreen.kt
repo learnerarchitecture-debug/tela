@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -499,6 +500,16 @@ private val decisionRules = listOf(
         icon = Icons.Rounded.Shield,
         title = "Adaptive learning",
         body = "Your Trust / Not spam / Block choices and replies tune bounded sender and word weights on this phone.",
+    ),
+    DecisionRule(
+        icon = Icons.Rounded.Gavel,
+        title = "Offline scam blocklist",
+        body = "Curated high-confidence patterns for KYC, OTP, digital arrest, parcel, loan, job, investment and UPI scams. No trained model is shipped yet.",
+    ),
+    DecisionRule(
+        icon = Icons.Rounded.Warning,
+        title = "Sender spoof heuristics",
+        body = "Checks for brand-header/link mismatch, phone numbers impersonating institutions, and cross-brand link claims. These are risk signals, not proof.",
     ),
 )
 

@@ -14,6 +14,7 @@ import app.tela.sms.data.AdaptiveShieldProfile
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.Message
+import app.tela.sms.data.MessageAttachment
 import app.tela.sms.data.ShieldEngine
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.dominantCategory
@@ -110,8 +111,9 @@ object TelephonyRepository {
     }
 
     /**
-     * Reads SMS from the system Telephony provider, groups rows into threads and
-     * classifies each incoming message with Tela Shield on this device.
+     * Reads SMS and (when the system stores it) MMS from the Telephony provider,
+     * groups rows into threads and classifies each incoming message with Tela Shield
+     * on this device. MMS rows are read-only history; sending MMS is not implemented.
      */
     fun loadConversations(context: Context, shieldEnabled: Boolean): List<Conversation> {
         val resolver = context.applicationContext.contentResolver
@@ -151,10 +153,7 @@ object TelephonyRepository {
         // Restore persisted delivery receipts for this process, and drop records whose
         // SMS row no longer exists in the provider.
         syncDeliveryRecords(context, rows.mapTo(HashSet()) { it.id })
-        if (rows.isEmpty()) return emptyList()
 
-        val grouped = LinkedHashMap<Long, MutableList<SmsRow>>()
-        rows.forEach { row -> grouped.getOrPut(row.threadId) { mutableListOf() }.add(row) }
         val sims = activeSims(context)
         val now = System.currentTimeMillis()
         val adaptive = ShieldLearning.load(context)
@@ -164,28 +163,57 @@ object TelephonyRepository {
         // Flow rule relabels (advisory). Fraud is never downgraded by an override.
         val categoryOverrides = runCatching { CategoryOverrideStore.all(context) }.getOrDefault(emptyMap())
 
-        val conversations = grouped.mapNotNull { (threadId, threadRows) ->
+        val threadMessages = LinkedHashMap<Long, MutableList<Message>>()
+        val threadAddress = mutableMapOf<Long, String>()
+        val threadSubscription = mutableMapOf<Long, Int>()
+
+        rows.groupBy { it.threadId }.forEach { (threadId, threadRows) ->
             val address = threadRows.lastOrNull { it.address.isNotBlank() }?.address.orEmpty()
+            threadAddress[threadId] = address
+            threadSubscription[threadId] = threadRows.lastOrNull { it.subId >= 0 }?.subId ?: -1
+            threadMessages[threadId] = threadRows.map { row ->
+                toMessage(
+                    row = row,
+                    fallbackAddress = address,
+                    shieldEnabled = shieldEnabled,
+                    isContact = lookupContactName(context, address) != null,
+                    trusted = SenderOverrides.normalizeKey(address).takeIf { it.isNotEmpty() }
+                        ?.let { it in trustedKeys } == true,
+                    adaptive = adaptive,
+                    now = now,
+                )
+            }.toMutableList()
+        }
+
+        runCatching { loadMmsRecords(context) }.getOrDefault(emptyList()).forEach { record ->
+            val key = SenderOverrides.normalizeKey(record.senderAddress)
+            if (key.isNotEmpty() && key in blockedKeys) return@forEach
+            val messages = threadMessages.getOrPut(record.threadId) { mutableListOf() }
+            messages.add(
+                toMmsMessage(
+                    record = record,
+                    shieldEnabled = shieldEnabled,
+                    isContact = lookupContactName(context, record.senderAddress) != null,
+                    trusted = key.takeIf { it.isNotEmpty() }?.let { it in trustedKeys } == true,
+                    adaptive = adaptive,
+                    now = now,
+                ),
+            )
+            if (record.senderAddress.isNotBlank()) threadAddress[record.threadId] = record.senderAddress
+            if (record.subscriptionId >= 0) threadSubscription[record.threadId] = record.subscriptionId
+        }
+
+        val conversations = threadMessages.mapNotNull { (threadId, messages) ->
+            val address = threadAddress[threadId].orEmpty()
             val key = SenderOverrides.normalizeKey(address)
             if (key.isNotEmpty() && key in blockedKeys) {
                 return@mapNotNull null
             }
             val contactName = if (address.isNotBlank()) lookupContactName(context, address) else null
-            val trusted = key.isNotEmpty() && key in trustedKeys
-            val isContact = contactName != null
-            val messages = threadRows.map { row ->
-                toMessage(
-                    row = row,
-                    fallbackAddress = address,
-                    shieldEnabled = shieldEnabled,
-                    isContact = isContact,
-                    trusted = trusted,
-                    adaptive = adaptive,
-                    now = now,
-                )
-            }
-            val latestSubId = threadRows.lastOrNull { it.subId >= 0 }?.subId ?: -1
-            val shieldCategory = dominantCategory(messages)
+            val latestSubId = threadSubscription[threadId] ?: -1
+            val orderedMessages = messages.sortedBy { it.timestamp }
+            if (orderedMessages.isEmpty()) return@mapNotNull null
+            val shieldCategory = dominantCategory(orderedMessages)
             val override = categoryOverrides[threadId]
             val category = when {
                 override == null -> shieldCategory
@@ -198,11 +226,11 @@ object TelephonyRepository {
                 address = address,
                 avatarColorIndex = Math.floorMod(key.hashCode(), 6),
                 category = category,
-                messages = messages,
-                unreadCount = messages.count { it.isUnread },
+                messages = orderedMessages,
+                unreadCount = orderedMessages.count { it.isUnread },
                 isPinned = threadId in pinnedThreads,
                 simLabel = simLabel(context, latestSubId, sims),
-                categoryReason = messages.firstOrNull { it.flagReason != null }?.flagReason,
+                categoryReason = orderedMessages.firstOrNull { it.flagReason != null }?.flagReason,
                 threadId = threadId,
                 subscriptionId = latestSubId,
             )
@@ -283,6 +311,223 @@ object TelephonyRepository {
             deliveryTracked = outgoing && delivery != null,
         )
     }
+
+    private val MMS_PROJECTION = arrayOf(
+        COLUMN_ID,
+        COLUMN_THREAD_ID,
+        "msg_box",
+        "date",
+        "date_sent",
+        "read",
+        "ct_t",
+        "sub",
+        COLUMN_SUB_ID,
+    )
+
+    private val MMS_PART_PROJECTION = arrayOf(
+        COLUMN_ID,
+        "mid",
+        "ct",
+        "name",
+        "fn",
+        "text",
+    )
+
+    /**
+     * Reads MMS rows already stored by the system MMS provider. This is read-only:
+     * Tela does not download missing MMS from the carrier and does not send MMS.
+     */
+    fun loadMmsRecords(context: Context, limit: Int = 1000): List<MmsRecord> {
+        val app = context.applicationContext
+        val resolver = app.contentResolver
+        val cursor = resolver.query(
+            Telephony.Mms.CONTENT_URI,
+            MMS_PROJECTION,
+            "msg_box <> ?",
+            arrayOf(MmsMapping.MESSAGE_BOX_DRAFTS.toString()),
+            "date ASC",
+        ) ?: return emptyList()
+
+        val baseRows = mutableListOf<MmsBaseRow>()
+        cursor.use { c ->
+            val idIndex = c.getColumnIndexOrThrow(COLUMN_ID)
+            val threadIndex = c.getColumnIndexOrThrow(COLUMN_THREAD_ID)
+            val boxIndex = c.getColumnIndexOrThrow("msg_box")
+            val dateIndex = c.getColumnIndexOrThrow("date")
+            val dateSentIndex = c.getColumnIndexOrThrow("date_sent")
+            val readIndex = c.getColumnIndexOrThrow("read")
+            val contentTypeIndex = c.getColumnIndexOrThrow("ct_t")
+            val subjectIndex = c.getColumnIndexOrThrow("sub")
+            val subIndex = c.getColumnIndex(COLUMN_SUB_ID)
+            while (c.moveToNext() && baseRows.size < limit) {
+                val id = c.getLong(idIndex)
+                val box = c.getInt(boxIndex)
+                if (!MmsMapping.shouldInclude(box)) continue
+                val threadId = if (c.isNull(threadIndex)) id else c.getLong(threadIndex)
+                val date = maxOf(c.getLong(dateIndex), c.getLong(dateSentIndex))
+                val read = c.getInt(readIndex) != 0
+                val contentType = c.getString(contentTypeIndex).orEmpty()
+                val subject = c.getString(subjectIndex).orEmpty()
+                val subId = if (subIndex >= 0 && !c.isNull(subIndex)) c.getInt(subIndex) else -1
+                baseRows += MmsBaseRow(id, threadId, box, date, read, contentType, subject, subId)
+            }
+        }
+        if (baseRows.isEmpty()) return emptyList()
+
+        val ids = baseRows.map { it.id }
+        val partsByMessage = loadMmsParts(app, ids)
+        return baseRows.map { row ->
+            val participants = loadMmsParticipants(app, row.id)
+            val parts = partsByMessage[row.id].orEmpty()
+            val text = MmsMapping.bodyFromParts(
+                textParts = parts.filter { it.isText }.mapNotNull { it.text?.takeIf { value -> value.isNotBlank() } },
+                subject = row.subject,
+            )
+            MmsRecord(
+                id = row.id,
+                threadId = row.threadId,
+                messageBox = row.messageBox,
+                date = row.date,
+                read = row.read,
+                contentType = row.contentType,
+                subject = row.subject,
+                subscriptionId = row.subscriptionId,
+                senderAddress = MmsMapping.senderAddress(participants),
+                participants = participants,
+                text = text,
+                attachments = MmsMapping.attachments(parts),
+            )
+        }
+    }
+
+    private data class MmsBaseRow(
+        val id: Long,
+        val threadId: Long,
+        val messageBox: Int,
+        val date: Long,
+        val read: Boolean,
+        val contentType: String,
+        val subject: String,
+        val subscriptionId: Int,
+    )
+
+    @SuppressLint("NewApi")
+    private fun loadMmsParts(context: Context, messageIds: List<Long>): Map<Long, List<MmsPartInfo>> {
+        if (messageIds.isEmpty()) return emptyMap()
+        val result = mutableMapOf<Long, MutableList<MmsPartInfo>>()
+        messageIds.chunked(200).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            runCatching {
+                context.contentResolver.query(
+                    Telephony.Mms.Part.CONTENT_URI,
+                    MMS_PART_PROJECTION,
+                    "mid IN ($placeholders)",
+                    chunk.map(Long::toString).toTypedArray(),
+                    "mid ASC, seq ASC",
+                )?.use { cursor ->
+                    val idIndex = cursor.getColumnIndexOrThrow(COLUMN_ID)
+                    val midIndex = cursor.getColumnIndexOrThrow("mid")
+                    val contentTypeIndex = cursor.getColumnIndexOrThrow("ct")
+                    val nameIndex = cursor.getColumnIndexOrThrow("name")
+                    val filenameIndex = cursor.getColumnIndexOrThrow("fn")
+                    val textIndex = cursor.getColumnIndexOrThrow("text")
+                    while (cursor.moveToNext()) {
+                        val part = MmsPartInfo(
+                            id = cursor.getLong(idIndex),
+                            messageId = cursor.getLong(midIndex),
+                            contentType = cursor.getString(contentTypeIndex).orEmpty(),
+                            name = cursor.getString(nameIndex)?.takeIf { it.isNotBlank() },
+                            filename = cursor.getString(filenameIndex)?.takeIf { it.isNotBlank() },
+                            text = cursor.getString(textIndex)?.takeIf { it.isNotBlank() },
+                        )
+                        result.getOrPut(part.messageId) { mutableListOf() }.add(part)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    @SuppressLint("NewApi")
+    private fun loadMmsParticipants(context: Context, messageId: Long): List<String> {
+        val uri = Telephony.Mms.Addr.getAddrUriForMessage(messageId.toString())
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf("address", "type"),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val addressIndex = cursor.getColumnIndexOrThrow("address")
+                val typeIndex = cursor.getColumnIndexOrThrow("type")
+                val rows = mutableListOf<Pair<Int, String>>()
+                while (cursor.moveToNext()) {
+                    val address = cursor.getString(addressIndex)?.trim().orEmpty()
+                    if (address.isBlank()) continue
+                    val type = if (!cursor.isNull(typeIndex)) cursor.getInt(typeIndex) else 0
+                    rows += type to address
+                }
+                // Prefer the sender type (137), then recipients (151/153), then any address.
+                rows.sortedBy { (type, _) ->
+                    when (type) {
+                        137 -> 0
+                        151 -> 1
+                        153 -> 2
+                        else -> 3
+                    }
+                }.map { it.second }.distinct()
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun toMmsMessage(
+        record: MmsRecord,
+        shieldEnabled: Boolean,
+        isContact: Boolean,
+        trusted: Boolean,
+        adaptive: AdaptiveShieldProfile,
+        now: Long,
+    ): Message {
+        val outgoing = MmsMapping.isOutgoing(record.messageBox)
+        var category = TelaCategory.PERSONAL
+        var flagReason: String? = null
+        if (!outgoing && shieldEnabled) {
+            val verdict = ShieldEngine.classify(
+                sender = record.senderAddress,
+                body = record.text.ifBlank { record.subject },
+                isContact = isContact,
+                adaptive = adaptive,
+            )
+            if (trusted && verdict.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
+                category = TelaCategory.PERSONAL
+            } else {
+                category = verdict.category
+                if (verdict.isFlagged) flagReason = verdict.reasons.joinToString(" • ")
+            }
+        }
+        val body = record.text.ifBlank {
+            if (record.hasAttachments()) MmsMapping.previewFallback(record.messageBox) else ""
+        }
+        return Message(
+            id = "mms-${record.id}",
+            body = body,
+            timeLabel = TelephonyFormatting.formatMessageTime(record.date, now),
+            isOutgoing = outgoing,
+            category = category,
+            status = DeliveryState.SENT,
+            flagReason = flagReason,
+            isUnread = !outgoing && !record.read,
+            timestamp = record.date,
+            threadId = record.threadId,
+            isMms = true,
+            attachments = record.attachments,
+            mmsContentType = record.contentType.takeIf { it.isNotBlank() },
+            participants = record.participants,
+        )
+    }
+
+    private fun MmsRecord.hasAttachments(): Boolean = attachments.isNotEmpty()
 
     private fun syncDeliveryRecords(context: Context, existingRowIds: Set<Long>) {
         runCatching {
@@ -476,6 +721,14 @@ object TelephonyRepository {
             "$COLUMN_THREAD_ID = ? AND $COLUMN_READ = 0",
             arrayOf(threadId.toString()),
         )
+        runCatching {
+            context.applicationContext.contentResolver.update(
+                Telephony.Mms.CONTENT_URI,
+                values,
+                "$COLUMN_THREAD_ID = ? AND read = 0",
+                arrayOf(threadId.toString()),
+            )
+        }
     }
 
     fun deleteThread(context: Context, threadId: Long): Int {
@@ -498,7 +751,14 @@ object TelephonyRepository {
             arrayOf(threadId.toString()),
         )
         clearDeliveryRecords(app, rowIds)
-        return deleted
+        val mmsDeleted = runCatching {
+            app.contentResolver.delete(
+                Telephony.Mms.CONTENT_URI,
+                "$COLUMN_THREAD_ID = ?",
+                arrayOf(threadId.toString()),
+            )
+        }.getOrDefault(0)
+        return deleted + mmsDeleted
     }
 
     /** Deletes one SMS row (used by notification actions and OTP auto-delete). */
@@ -679,11 +939,76 @@ object TelephonyRepository {
                 }
             }
         }
-        val deleted = deleteMessages(app, matchedIds)
+        val deleted = deleteMessages(app, matchedIds) + deleteIncomingMmsByCategory(
+            context = app,
+            categories = categories,
+            shieldEnabled = shieldEnabled,
+            beforeMs = beforeMs,
+            trustedKeys = trustedKeys,
+            adaptive = adaptive,
+        ).let { result ->
+            threadIds += result.affectedThreadIds
+            result.messagesDeleted
+        }
         return CategoryDeleteResult(
             messagesDeleted = deleted,
             conversationsAffected = threadIds.size,
         )
+    }
+
+    private data class MmsCategoryDelete(
+        val messagesDeleted: Int,
+        val affectedThreadIds: Set<Long>,
+    )
+
+    private fun deleteIncomingMmsByCategory(
+        context: Context,
+        categories: Set<TelaCategory>,
+        shieldEnabled: Boolean,
+        beforeMs: Long?,
+        trustedKeys: Set<String>,
+        adaptive: AdaptiveShieldProfile,
+    ): MmsCategoryDelete {
+        if (categories.isEmpty()) return MmsCategoryDelete(0, emptySet())
+        val app = context.applicationContext
+        val records = runCatching { loadMmsRecords(app) }.getOrDefault(emptyList())
+        val matchedIds = mutableListOf<Long>()
+        val threadIds = mutableSetOf<Long>()
+        records.forEach { record ->
+            if (MmsMapping.isOutgoing(record.messageBox)) return@forEach
+            if (beforeMs != null && record.date > beforeMs) return@forEach
+            if (record.text.isBlank() && record.subject.isBlank() && record.attachments.isEmpty()) return@forEach
+            val key = SenderOverrides.normalizeKey(record.senderAddress)
+            var category = TelaCategory.PERSONAL
+            if (shieldEnabled || TelaCategory.OTP in categories) {
+                category = ShieldEngine.classify(
+                    sender = record.senderAddress,
+                    body = record.text.ifBlank { record.subject },
+                    isContact = lookupContactName(app, record.senderAddress) != null,
+                    adaptive = adaptive,
+                ).category
+                if (category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD) && key in trustedKeys) {
+                    category = TelaCategory.PERSONAL
+                }
+            }
+            if (category in categories) {
+                matchedIds += record.id
+                threadIds += record.threadId
+            }
+        }
+        if (matchedIds.isEmpty()) return MmsCategoryDelete(0, emptySet())
+        var deleted = 0
+        matchedIds.chunked(200).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            deleted += runCatching {
+                app.contentResolver.delete(
+                    Telephony.Mms.CONTENT_URI,
+                    "$COLUMN_ID IN ($placeholders)",
+                    chunk.map(Long::toString).toTypedArray(),
+                )
+            }.getOrDefault(0)
+        }
+        return MmsCategoryDelete(deleted, threadIds)
     }
 
     /** Clean Slate: permanently removes all SMS and MMS rows from the Telephony store. */

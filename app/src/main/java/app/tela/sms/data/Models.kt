@@ -19,6 +19,24 @@ enum class DeliveryState {
     FAILED,
 }
 
+data class MessageAttachment(
+    val partId: Long,
+    val contentType: String,
+    val name: String? = null,
+    val sizeBytes: Long? = null,
+) {
+    val isImage: Boolean get() = contentType.startsWith("image/", ignoreCase = true)
+    val isAudio: Boolean get() = contentType.startsWith("audio/", ignoreCase = true)
+    val isVideo: Boolean get() = contentType.startsWith("video/", ignoreCase = true)
+    val label: String
+        get() = name?.takeIf { it.isNotBlank() } ?: when {
+            isImage -> "Picture"
+            isVideo -> "Video"
+            isAudio -> "Audio"
+            else -> contentType.substringAfterLast('/', "Attachment")
+        }
+}
+
 data class Message(
     val id: String,
     val body: String,
@@ -36,7 +54,17 @@ data class Message(
     val deliveredAt: Long? = null,
     /** True when Tela tracked this send and expects a carrier delivery report. */
     val deliveryTracked: Boolean = false,
-)
+    /** True when this message came from Android's MMS provider, not the SMS table. */
+    val isMms: Boolean = false,
+    /** Attachment parts stored with an MMS. Empty for plain SMS. */
+    val attachments: List<MessageAttachment> = emptyList(),
+    /** Content type reported by the MMS provider, when present. */
+    val mmsContentType: String? = null,
+    /** Sender and recipient addresses from the MMS address table. */
+    val participants: List<String> = emptyList(),
+) {
+    val hasAttachments: Boolean get() = attachments.isNotEmpty()
+}
 
 data class Conversation(
     val id: String,
@@ -53,8 +81,23 @@ data class Conversation(
     val threadId: Long? = null,
     /** Subscription (SIM) id used for this thread, or -1 for the default SIM. */
     val subscriptionId: Int = -1,
+    /** True when at least one message in this thread is an MMS. */
+    val hasMms: Boolean = messages.any { it.isMms },
 ) {
-    val preview: String get() = messages.lastOrNull()?.body.orEmpty()
+    val preview: String
+        get() {
+            val last = messages.lastOrNull() ?: return ""
+            val body = last.body.trim()
+            if (body.isNotEmpty()) return body
+            return when {
+                !last.isMms -> ""
+                last.hasAttachments -> {
+                    val count = last.attachments.size
+                    if (count == 1) "MMS • 1 attachment" else "MMS • $count attachments"
+                }
+                else -> "MMS"
+            }
+        }
     val lastTimeLabel: String get() = messages.lastOrNull()?.timeLabel.orEmpty()
     val initials: String
         get() {
@@ -80,6 +123,7 @@ enum class InboxFilter(val label: String, val categories: Set<TelaCategory>?) {
     PROMOTIONS("Promotions", setOf(TelaCategory.PROMOTIONS)),
     SPAM("Spam", setOf(TelaCategory.SPAM)),
     FRAUD("Fraud", setOf(TelaCategory.FRAUD)),
+    MMS("MMS", null),
 }
 
 enum class ThemeMode(val label: String) {
@@ -91,6 +135,7 @@ enum class ThemeMode(val label: String) {
 enum class TelaTab(val label: String) {
     MESSAGES("Messages"),
     SHIELD("Shield"),
+    LEDGER("Ledger"),
     SETTINGS("Settings"),
 }
 

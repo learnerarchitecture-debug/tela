@@ -47,6 +47,7 @@ object FlowEngine {
         var currentCategory = category
         var anyFired = false
         var messageDeleted = false
+        val firedRules = mutableListOf<AutomationRule>()
         for (rule in rules) {
             if (rule.actions.isEmpty()) continue
             if (!RuleMatcher.matches(rule.trigger, address, body, currentCategory, isContact, contactName)) {
@@ -73,9 +74,51 @@ object FlowEngine {
             if (result.categoryOverride != null) currentCategory = result.categoryOverride
             if (result.messageDeleted) messageDeleted = true
             RuleStore.markFired(app, rule.id, now)
+            firedRules += rule
             anyFired = true
         }
-        if (anyFired) TelephonyEvents.notifyChanged()
+        if (anyFired) {
+            runCatching {
+                FlowHistoryStore.add(
+                    app,
+                    FlowHistoryEntry(
+                        id = "${now}-${firedRules.firstOrNull()?.id.orEmpty()}",
+                        epochMs = now,
+                        ruleId = firedRules.joinToString(",") { it.id },
+                        ruleName = firedRules.joinToString(", ") { it.name },
+                        sender = address,
+                        bodyPreview = FlowHistoryJson.preview(body),
+                        categoryBefore = category.name,
+                        categoryAfter = currentCategory.name,
+                        actions = firedRules.flatMap { rule ->
+                            rule.actions.map { action ->
+                                when (action) {
+                                    is RuleAction.SetCategory -> {
+                                        val label = TelaCategory.entries.firstOrNull { it.name == action.category }
+                                            ?.label ?: action.category
+                                        "Change category to $label"
+                                    }
+                                    is RuleAction.Archive -> if (action.archive) "Archive conversation"
+                                        else "Unarchive conversation"
+                                    is RuleAction.Mute -> if (action.mute) "Mute conversation"
+                                        else "Unmute conversation"
+                                    is RuleAction.BlockSender -> if (action.block) "Block sender"
+                                        else "Unblock sender"
+                                    is RuleAction.TrustSender -> if (action.trust) "Trust sender"
+                                        else "Remove trust"
+                                    is RuleAction.Notify -> "Send a Flow notification"
+                                    is RuleAction.AutoReply -> "Send an auto-reply SMS"
+                                    is RuleAction.DeleteMessage -> if (action.delete) "Delete the incoming message"
+                                        else "Keep the message"
+                                }
+                            }
+                        }.distinct(),
+                        messageDeleted = messageDeleted,
+                    ),
+                )
+            }
+            TelephonyEvents.notifyChanged()
+        }
         return messageDeleted
     }
 
