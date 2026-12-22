@@ -13,6 +13,49 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [2.0.0-alpha07] — 2026-12-22
+
+Phase 3 (MMS + Messaging Core) + Phase 4 (AI Shield + Tela Ledger) combined, plus
+automation and security extras. Real SMS keeps working; MMS send/WAP retrieval remain
+planned.
+
+### Added
+
+- **MMS read/view:** Incoming MMS already stored by the system provider appears in
+  threads. Image parts decode locally (bitmap, capped at 1600px); other parts open only
+  after an explicit tap via FileProvider cache copy. MMS filter chip and MMS icon on
+  inbox rows. MMS send and WAP-push retrieval are **not implemented**.
+- **Per-contact default SIM:** `ContactSimStore` (encrypted, Android Keystore) lets you
+  choose which SIM sends new messages to a contact, from the contact card. Falls back to
+  thread SIM, then system default.
+- **Tela Shield — offline scam blocklist:** Curated high-confidence patterns for KYC,
+  OTP, digital arrest, parcel, loan, job, investment and UPI scams. Deterministic, no
+  trained model. Integrated into Shield classification.
+- **Sender spoof heuristics:** Flags DLT brand/header-to-link mismatch, phone numbers
+  impersonating institutions, and cross-brand link claims. Risk signals only — not proof.
+- **Tela Ledger:** Private on-device parsing of bank/UPI/card/ATM messages. Month summary,
+  category breakdown, transaction list. Reading aid only — no payments, no bank links.
+- **Fraud reporting:** Prepare a report and explicitly open 1909 SMS, 1930 helpline,
+  cybercrime.gov.in or Chakshu. Tela never sends or submits anything for you.
+- **Flow history:** Encrypted local record (last 100 rule firings) with sender and short
+  preview. Rule simulator to test triggers before saving.
+- **Emergency lock:** Instant lock, closes open conversation, clears clipboard
+  (best-effort).
+- **Tests:** 18 new JVM unit tests (161 total) for blocklist, spoof, ledger, MMS mapping,
+  contact SIM, Flow history/simulator.
+- `versionCode` 10 → 11, `versionName` `2.0.0-alpha06` → `2.0.0-alpha07`.
+
+### Honest limits
+
+- MMS send and WAP-push MMS retrieval are **not implemented** in this build.
+- No trained ML model is shipped; on-device ML remains planned.
+- Tela Ledger is a reading aid — not accounting software. Amounts and merchants depend on
+  how each bank words SMS.
+- Delivery status is carrier-dependent. "Genuine" link verdicts are risk opinions, not
+  guarantees.
+- All data stays on this phone. User is god: every send, report and deletion requires
+  explicit confirmation; nothing happens silently.
+
 ## [2.0.0-alpha06] — 2026-12-22
 
 Tela Shield link checker. Before a link in an incoming SMS opens, Tela Shield checks it

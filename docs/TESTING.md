@@ -206,6 +206,51 @@ Send these samples to Tela from another phone or a test number and confirm:
 - [ ] **Parts counter:** long messages show encoding, character count and SMS parts in the
       composer.
 
+### MMS read/view (`2.0.0-alpha07`)
+
+- [ ] An incoming MMS (picture/group message already stored by the provider) appears in
+      its thread with an "MMS" preview and MMS icon on the inbox row.
+- [ ] Image parts decode and render locally inside the conversation bubble.
+- [ ] Non-image parts (video/audio/document) show a label and an "Open MMS attachment?"
+      dialog; tapping Open copies the part to the app cache and offers another app via
+      FileProvider.
+- [ ] The composer **Attach** button still shows "MMS attachments are not supported yet"
+      — MMS send is not implemented.
+- [ ] An honest WAP-push MMS notification still posts (MmsWapPushReceiver).
+
+### Per-contact default SIM (`2.0.0-alpha07`)
+
+- [ ] Opening the contact card from a conversation shows active SIMs with radio buttons.
+- [ ] Choosing a SIM sets it as the default for new messages to that contact; sending uses
+      that SIM.
+- [ ] Clearing the choice makes the contact fall back to the thread/default SIM again.
+
+### Tela Ledger (`2.0.0-alpha07`)
+
+- [ ] Opening the Ledger tab shows a month summary with money in / money out totals and a
+      transaction count.
+- [ ] Bank/UPI/card/ATM messages are parsed into transactions with merchant titles,
+      categories and amounts.
+- [ ] OTPs, failed transactions, payment requests and reversals are ignored (not parsed).
+- [ ] Nothing connects to a bank, starts a payment or moves money.
+
+### Fraud reporting (`2.0.0-alpha07`)
+
+- [ ] From a fraud-flagged conversation, **Report fraud** prepares a report summary and
+      offers: Copy report, Open SMS to 1909, Call 1930, cybercrime.gov.in.
+- [ ] Each action opens the corresponding system app; Tela never sends the SMS, places
+      the call or submits the web form itself.
+- [ ] Shield tab reporting guidance links 1930 / cybercrime.gov.in / Chakshu.
+
+### Flow history + emergency lock (`2.0.0-alpha07`)
+
+- [ ] Settings → Automation → Flow history toggles on/off; when on, fired rules appear
+      with rule name, sender and action summary.
+- [ ] Rule simulator in the rule editor shows whether a rule would fire for an example
+      message.
+- [ ] **Emergency lock** (visible when app lock is on) locks Tela immediately, closes the
+      open conversation and clears the clipboard.
+
 ### Clean Slate
 
 - [ ] Clean Slate: deleting all conversations requires typing `DELETE`; cancel does

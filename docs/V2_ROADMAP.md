@@ -8,7 +8,8 @@ security, and introducing on-device AI and a unique India feature.
 signing key as 0.3.x, so in-place auto-update works from 0.3.0 onward. Shipped slots so far:
 `alpha01`–`alpha02` Phase 1, `alpha03` MessagingStyle notifications + inline reply/link
 previews foundation, `alpha04` Phase 2 Flow 2.0, `alpha05` persistent delivery status,
-`alpha06` Tela Shield link checker. Phase 3 is slotted as `alpha07` and Phase 4 as `alpha08`.
+`alpha06` Tela Shield link checker, `alpha07` Phase 3 (MMS core) + Phase 4 (Shield blocklist,
+spoof heuristics, Ledger, fraud reporting, Flow history, emergency lock) combined.
 
 **Effort tags:** S = days · M = 1–2 weeks · L = 3–6 weeks · XL = weeks+.
 
@@ -117,40 +118,42 @@ checked. `alpha06` shifted Phase 3 and Phase 4 down one slot to `alpha07` and `a
 
 ---
 
-## Phase 3 — `2.0.0-alpha07`: MMS + Messaging Core
+## Phase 3 + Phase 4 — `2.0.0-alpha07` (COMBINED, SHIPPED)
 
-> **Detailed implementation spec:** [V2_PHASE3_MMS_CORE.md](V2_PHASE3_MMS_CORE.md)
-> — MMS receive/view/send architecture, carrier-config handling, contact cards, per-contact SIM
-> and on-device translation, with an honest risk assessment.
+Phase 3 (MMS + Messaging Core) and Phase 4 (AI Shield + Tela Ledger) were combined into one
+release slot to deliver user value sooner, while keeping all honesty commitments.
 
-Closes the #1 honest gap. The heaviest phase.
+### Phase 3 — MMS + Messaging Core (shipped in alpha07)
 
-| Feature | What it does | Tags | Effort |
-|---|---|---|---|
-| Real MMS | Send/receive/view/group MMS + Wi-Fi auto-download; `WAP_PUSH_DELIVER` decoding beyond the honest notice | Essential | XL |
-| Contact cards | Thread history + actions per contact | Essential | M |
-| Per-contact default SIM | Remember chosen SIM per contact | Essential | S |
-| On-device translation | Translate incoming regional-language SMS to English (ML Kit) | Unique | L |
+| Feature | What it does | Status |
+|---|---|---|
+| MMS read/view | Incoming MMS already stored by the system provider appears in threads; images render locally; other parts open via explicit tap | ✅ `2.0.0-alpha07` |
+| Contact cards | Thread history + per-contact actions (SIM choice, trust, block, DND) from conversation menu | ✅ `2.0.0-alpha07` |
+| Per-contact default SIM | Remember chosen SIM per contact (encrypted) | ✅ `2.0.0-alpha07` |
+| MMS send / WAP retrieval | **Not implemented** — honest fallback notice only | 🔴 Planned |
 
-**Exit criteria:** MMS round-trips with another device; group MMS renders; translation runs
-offline; no regression to SMS; tests green.
+**Honest limits:** MMS send and WAP-push MMS retrieval require carrier APN/proxy and real
+device testing; they are explicitly NOT claimed as working. On-device ML translation is
+deferred — no ML Kit dependency added.
+
+### Phase 4 — Shield + Ledger (shipped in alpha07)
+
+| Feature | What it does | Status |
+|---|---|---|
+| Curated offline scam blocklist | Bundled high-confidence scam patterns (KYC, OTP, digital arrest, parcel, loan, job, investment, UPI); deterministic, no trained model | ✅ `2.0.0-alpha07` |
+| Sender-spoofing heuristics | DLT brand/header-to-link mismatch, phone impersonating institutions, cross-brand link claims | ✅ `2.0.0-alpha07` |
+| One-tap fraud reporting | Pre-fill 1909 SMS; explicit taps for 1930, cybercrime.gov.in, Chakshu | ✅ `2.0.0-alpha07` |
+| Tela Ledger | Bank/UPI/card/ATM parsing; month summary; category breakdown; reading aid only | ✅ `2.0.0-alpha07` |
+| On-device ML model | **Not shipped** — cannot honestly ship a trained model without training | 🔴 Planned |
+
+**Honest limits:** No trained ML model is shipped. Blocklist and spoof heuristics are
+deterministic signals, not guarantees. Ledger does not connect to banks or initiate payments.
+
+**Phase 4 as a separate `alpha08` slot is retired** — its features shipped in `alpha07`.
 
 ---
 
-## Phase 4 — `2.0.0-alpha08`: AI Shield + Tela Ledger
-
-The AI and unique-India story. Builds on `ShieldEngine`, `AdaptiveShield`, `LinkRiskAnalyzer`.
-
-| Feature | What it does | Tags | Effort |
-|---|---|---|---|
-| On-device ML model | Trained compact model (ExecuTorch/TFLite) behind `ShieldEngine` for ambiguous messages; offline, explainable | AI | XL |
-| Curated offline scam blocklist | Bundled known-scam patterns/numbers, refreshed via releases; no cloud | Unique | M |
-| One-tap fraud reporting | Pre-fill 1909 SMS; deep-link 1930 / cybercrime.gov.in / Chakshu with detected reasons | Essential | S |
-| Sender-spoofing heuristics | Flag DLT-header mismatches and first-seen high-risk senders | Security | M |
-| Tela Ledger | Parse bank/transaction SMS into private on-device spending insights, categories, budgets | Unique | L |
-
-**Exit criteria:** ML model improves on ambiguous cases without uploading; Ledger categorizes
-real bank SMS offline; blocklist ships; tests green.
+## Phase 5 — `2.0.0`: Polish + Platform
 
 ---
 
