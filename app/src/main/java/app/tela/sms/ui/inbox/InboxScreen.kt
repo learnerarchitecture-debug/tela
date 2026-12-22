@@ -20,9 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -71,15 +73,30 @@ fun InboxScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showNewMessage by remember { mutableStateOf(false) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     val composeRequest = viewModel.composeRequest
     LaunchedEffect(composeRequest) {
         if (composeRequest != null) showNewMessage = true
     }
 
     val allConversations = viewModel.conversations
-    val filteredConversations = remember(allConversations.toList(), selectedFilter, searchQuery) {
+    val archivedIds = viewModel.archivedThreadIds
+    val activeConversations = remember(allConversations.toList(), archivedIds) {
+        allConversations.filter { conversation ->
+            conversation.threadId?.let { it !in archivedIds } ?: true
+        }
+    }
+    val filteredConversations = remember(
+        allConversations.toList(),
+        selectedFilter,
+        searchQuery,
+        showArchived,
+        archivedIds,
+    ) {
         allConversations
             .filter { conversation ->
+                val archived = conversation.threadId?.let { it in archivedIds } ?: false
+                if (archived != showArchived) return@filter false
                 val matchesFilter = when (selectedFilter) {
                     InboxFilter.ALL -> true
                     InboxFilter.UNREAD -> conversation.unreadCount > 0
@@ -98,13 +115,13 @@ fun InboxScreen(
             )
     }
 
-    val unreadTotal = allConversations.sumOf { it.unreadCount }
+    val unreadTotal = activeConversations.sumOf { it.unreadCount }
     val subtitle = when {
         !viewModel.smsReady -> "SMS setup needed to read your real inbox"
         viewModel.isLoadingInbox && allConversations.isEmpty() -> "Loading messages…"
         allConversations.isEmpty() -> "No conversations yet"
-        unreadTotal > 0 -> "$unreadTotal unread  •  ${allConversations.size} conversations"
-        else -> "${allConversations.size} conversations  •  All caught up"
+        unreadTotal > 0 -> "$unreadTotal unread  •  ${activeConversations.size} conversations"
+        else -> "${activeConversations.size} conversations  •  All caught up"
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -178,10 +195,13 @@ fun InboxScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(InboxFilter.entries) { filter ->
-                    val selected = filter == selectedFilter
+                    val selected = !showArchived && filter == selectedFilter
                     FilterChip(
                         selected = selected,
-                        onClick = { selectedFilter = filter },
+                        onClick = {
+                            selectedFilter = filter
+                            showArchived = false
+                        },
                         label = { Text(text = filter.label) },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
@@ -193,6 +213,36 @@ fun InboxScreen(
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                }
+                item(key = "archived-filter") {
+                    FilterChip(
+                        selected = showArchived,
+                        onClick = {
+                            showArchived = !showArchived
+                            if (showArchived) selectedFilter = InboxFilter.ALL
+                        },
+                        label = { Text(text = "Archived") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Archive,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = showArchived,
                             borderColor = MaterialTheme.colorScheme.outlineVariant,
                             selectedBorderColor = MaterialTheme.colorScheme.primary,
                         ),
@@ -221,11 +271,13 @@ fun InboxScreen(
                 EmptyInbox(
                     hasAnyConversations = allConversations.isNotEmpty(),
                     smsReady = viewModel.smsReady,
+                    showArchived = showArchived,
                     modifier = Modifier.weight(1f),
                     onClearFilters = {
                         selectedFilter = InboxFilter.ALL
                         searchQuery = ""
                         showSearch = false
+                        showArchived = false
                     },
                 )
             } else {
@@ -243,6 +295,8 @@ fun InboxScreen(
                         ConversationRow(
                             conversation = conversation,
                             isSecured = viewModel.isConversationSecured(conversation),
+                            isArchived = viewModel.isConversationArchived(conversation),
+                            contactDndActive = viewModel.isContactDndActive(conversation.address),
                             onClick = { viewModel.openConversation(conversation.id) },
                         )
                     }
@@ -287,6 +341,8 @@ fun InboxScreen(
 private fun ConversationRow(
     conversation: Conversation,
     isSecured: Boolean,
+    isArchived: Boolean,
+    contactDndActive: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -323,6 +379,15 @@ private fun ConversationRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (isArchived) {
+                        Icon(
+                            imageVector = Icons.Rounded.Archive,
+                            contentDescription = "Archived",
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     if (conversation.isPinned) {
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
@@ -336,6 +401,15 @@ private fun ConversationRow(
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = "Secured",
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    if (contactDndActive) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsPaused,
+                            contentDescription = "Contact DND on",
                             tint = scheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp),
                         )
@@ -385,6 +459,7 @@ private fun ConversationRow(
 private fun EmptyInbox(
     hasAnyConversations: Boolean,
     smsReady: Boolean,
+    showArchived: Boolean,
     onClearFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -402,6 +477,7 @@ private fun EmptyInbox(
         Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = when {
+                showArchived -> "No archived conversations"
                 hasAnyConversations -> "No messages match"
                 !smsReady -> "Your real inbox will appear here"
                 else -> "No messages yet"
@@ -413,6 +489,8 @@ private fun EmptyInbox(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = when {
+                showArchived -> "Archive a conversation from its menu to hide it from the main inbox. " +
+                    "Archiving never deletes SMS."
                 hasAnyConversations -> "Try a different filter or search term."
                 !smsReady -> "Finish the SMS setup above and Tela will load the conversations already on your SIM."
                 else -> "New SMS you send or receive will appear here. Messages stay on this phone."
@@ -421,7 +499,7 @@ private fun EmptyInbox(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (hasAnyConversations) {
+        if (hasAnyConversations && !showArchived) {
             Spacer(modifier = Modifier.height(14.dp))
             TextButton(onClick = onClearFilters) {
                 Text("Clear filters")

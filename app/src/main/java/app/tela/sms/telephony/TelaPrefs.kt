@@ -16,6 +16,16 @@ object TelaPrefs {
     const val KEY_QUIET_START_HOUR = "flow_quiet_start_hour"
     const val KEY_QUIET_END_HOUR = "flow_quiet_end_hour"
 
+    // Flow 2.0 automation
+    const val KEY_FLOW_DIGEST_ENABLED = "flow_digest_enabled"
+    const val KEY_FLOW_DIGEST_HOUR = "flow_digest_hour"
+    const val KEY_FLOW_LAST_DIGEST_DATE = "flow_last_digest_date"
+    const val KEY_FLOW_AUTOCLEAN_PREFIX = "flow_autoclean_"
+
+    /** Shared-preference key holding auto-clean days (0 = off) for [categoryName]. */
+    fun autoCleanKey(categoryName: String): String =
+        KEY_FLOW_AUTOCLEAN_PREFIX + categoryName.lowercase() + "_days"
+
     // App lock
     const val KEY_AUTO_LOCK_MINUTES = "app_lock_auto_minutes"
 

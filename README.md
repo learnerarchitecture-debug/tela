@@ -23,7 +23,7 @@
 ---
 
 > [!IMPORTANT]
-> **This is an alpha build with real SMS.** After you set Tela as your **default SMS app** and allow SMS permissions, Tela reads your real inbox, sends and receives SMS, and permanently deletes SMS/MMS from Android's Telephony store. **MMS is not supported yet** (an incoming MMS only shows a notification), and there is no trained ML model. **App lock, Tela Vault encryption, encrypted Clean Slate backups and adaptive on-device Shield learning are now implemented** — SMS history itself still lives in Android's system Telephony store, which Tela does not encrypt. Clean Slate backups are AES-256-GCM encrypted `.tela` files in app-private storage. The **signed update channel is implemented** and can update release-signed builds from this repository's releases. See [Current status](#-current-status) for the exact scope.
+> **This is an alpha build with real SMS.** After you set Tela as your **default SMS app** and allow SMS permissions, Tela reads your real inbox, sends and receives SMS, and permanently deletes SMS/MMS from Android's Telephony store. **MMS is not supported yet** (an incoming MMS only shows a notification), and there is no trained ML model. **App lock (PIN + biometric), Tela Vault encryption, encrypted Clean Slate backups, adaptive on-device Shield learning and Flow 2.0 automation (rules, templates, scheduled send, archiving, per-contact DND, auto-clean, digest) are now implemented** — SMS history itself still lives in Android's system Telephony store, which Tela does not encrypt. Clean Slate backups are AES-256-GCM encrypted `.tela` files in app-private storage. The **signed update channel is implemented** and can update release-signed builds from this repository's releases. See [Current status](#-current-status) for the exact scope.
 
 ## ✨ What is Tela?
 
@@ -31,7 +31,7 @@
 
 - **Tela Shield** — explainable, on-device spam and fraud checks with India-specific scam patterns plus bounded behavioural learning from your own Trust / Not spam / Block / reply choices. No cloud and no message-text logging.
 - **Tela Vault** — app lock (PIN + optional device screen lock), Android Keystore AES-256-GCM encryption for local app data and Clean Slate backups, and an unlock lockout for repeated wrong PINs.
-- **Tela Flow** — fast Compose SMS messaging with dual-SIM labels, multipart encoding counters, encrypted drafts, conversation pin/mute, retry failed sends, OTP auto-cleanup, quiet hours and notification quick actions.
+- **Tela Flow** — fast Compose SMS messaging with dual-SIM labels, multipart encoding counters, encrypted drafts, conversation pin/mute/archive, retry failed sends, OTP auto-cleanup, quiet hours, notification quick actions and inline reply; Flow 2.0 adds templates, scheduled send, per-contact DND, auto-clean by age, a daily digest and user-defined if/then rules (including optional auto-reply).
 - **Clean Slate** — permanent deletion with strong confirmation, selective cleanup scopes, an encrypted backup-first step and restore with duplicate skipping; no fake undo.
 
 Tela is cellular-first: native SMS over the phone's own network, no Tela account, no cloud inbox and no ads. Updates come from the project's signed release channel through the update card in Settings.
@@ -44,16 +44,18 @@ Tela is cellular-first: native SMS over the phone's own network, no Tela account
 | Default SMS role setup + runtime permissions | ✅ Implemented | `RoleManager.ROLE_SMS` on Android 10+, `ACTION_CHANGE_DEFAULT` on Android 8–9; SMS, contacts, phone-state and notification permissions |
 | Real SMS inbox | ✅ Implemented | Reads `content://sms`, groups threads, contact names when allowed, SIM labels, unread state, search and filters |
 | Real SMS sending | ✅ Implemented | `SmsManager` single/multipart send, dual-SIM selection where available, sent/delivery reports while the app process is alive, retry for failed sends, encoding/parts counter |
-| Real SMS receiving + notifications | ✅ Implemented | `SMS_DELIVER` receiver saves incoming SMS to the provider; notifications with hide-preview, OTP lock-screen masking and Mark read / Delete / Not spam actions |
+| Real SMS receiving + notifications | ✅ Implemented | `SMS_DELIVER` receiver saves incoming SMS to the provider; MessagingStyle notifications with hide-preview, OTP lock-screen masking and Mark read / Delete / Not spam actions; inline Reply appears only for numeric phone numbers with Personal messages |
+| Link previews (on-device) | ✅ Implemented (v2.0.0-alpha04) | Detects `http(s)://`, `www.` and common bare domains inside message bubbles; links are tappable and the first link shows a domain/URL card that opens the default browser. No remote metadata is fetched |
 | Tela Shield rules + adaptive learning | ✅ Implemented | Explainable on-device rules, link/DLT risk analysis, and a bounded encrypted behavioural profile learned from Trust / Not spam / Block / reply choices; no trained ML model yet |
 | Tela Vault encryption | ✅ Implemented (app data) | Blocked/trusted senders, drafts, thread preferences, Shield learning, PIN hash/salt and Clean Slate backups are encrypted at rest with Android Keystore AES-256-GCM; SMS history stays in the system Telephony store, unencrypted by Tela |
 | App lock | ✅ Implemented | 4–6 digit salted PBKDF2 PIN hash, 5-attempt 30s lockout, instant/1/5/15 min auto-lock, optional Android device screen-lock unlock, `FLAG_SECURE` while enabled |
 | Tela Flow | ✅ Implemented | Encrypted drafts, OTP auto-delete after 5/15/30/60 min, quiet hours with trusted-sender override, thread pin/mute, failed-message retry |
+| Flow 2.0 automation | ✅ Implemented (v2.0.0-alpha04) | Encrypted templates (composer insert + Settings CRUD), scheduled send with inexact alarms and resume catch-up, archiving + Archived filter, per-contact DND with trusted bypass, auto-clean by age/category (Personal never touched), daily count-only digest, and if/then rules (relabel, archive, mute, block, trust, notify, auto-reply, delete) with cooldowns. Auto-reply is off by default, waits ≥60 min, skips company headers/blocked/STOP/auto-reply text, and requires default-SMS role |
 | Clean Slate | ✅ Implemented | Delete all, OTP-only, spam/fraud/promotions-only or reset app; encrypted backup-first; restore latest backup with duplicate skip; type `DELETE` to confirm |
 | Encrypted backup export / import | ✅ Implemented (v2.0) | Export an AES-256-GCM `.tela` to a user-chosen file (device-bound, or passphrase-protected for portability); import/restore with duplicate skip |
 | Security health + clipboard guard | ✅ Implemented (v2.0) | Settings dashboard audits app lock, notification hiding, OTP masking, Shield and backup state with a score and one-tap fixes; clipboard OTP guard auto-clears copied codes |
 | Signed update channel | ✅ Implemented | Automatic check + download on launch, 6-hour resume recheck, manual check, optional SHA-256 verification, Android-confirmed install; update UI uses neutral wording without naming the hosting platform |
-| Release signing + release workflow | ✅ Configured | CI builds/tests every push; tag workflow builds and publishes the signed APK |
+| Release signing + release workflow | ✅ Local manual releases | CI runs tests/lint and builds a debug APK; signed releases are built and published manually with the project keystore (the tag workflow exists but needs `TELA_*` signing secrets and is not relied on) |
 | MMS sending, download and viewing | 🔴 Planned | `WAP_PUSH_DELIVER` receiver shows an honest "not supported yet" notification; MMS is deleted by Clean Slate |
 | Blocked/trusted sender overrides | ✅ Encrypted local only | Stored in encrypted app-private storage with a Manage senders dialog (unblock/remove trust); blocked senders are dropped before saving and hidden from the inbox |
 | On-device ML classifier | 🔴 Planned | Adaptive token/sender scoring is statistical and explainable; a trained compact model behind `ShieldEngine` is still planned |
@@ -66,8 +68,10 @@ Tela is cellular-first: native SMS over the phone's own network, no Tela account
 - **System SMS store is not Tela-encrypted:** messages stay in Android's Telephony provider so other default-SMS swaps keep working. Tela encrypts its own settings, drafts, learning profile, thread preferences, PIN material and backups.
 - **Delivery reports are in-process:** sent/delivery ticks come from Android's SMS reports and are remembered while the app process is alive; after a restart, sent messages show as Sent.
 - **Backups are device-bound by default:** `.tela` backups use this phone's Keystore key unless you set a passphrase (PBKDF2 + AES-256-GCM). You can now **export** an encrypted backup to a file you choose and **import** it back; internal Clean Slate backups and restore stay inside Tela's app-private storage.
-- **App lock scope:** a local Tela PIN (not a separate biometric API) plus optional confirmation through Android's own device screen lock. While enabled, screenshots and recents previews are blocked with `FLAG_SECURE`. Forgetting the PIN requires clearing app data.
-- **OTP auto-delete is best-effort:** it uses inexact Android alarms, so Doze can delay it, and it catches up when Tela next opens after a reboot.
+- **App lock scope:** a local Tela PIN, optional fingerprint/face unlock through `androidx.biometric` when enrolled, and optional Android device screen-lock confirmation. While enabled, screenshots and recents previews are blocked with `FLAG_SECURE`; marking one thread "secure" additionally hides its inbox preview. Forgetting the PIN requires clearing app data.
+- **Automation timing is best-effort:** scheduled sends, daily digest, OTP auto-delete and auto-clean use inexact Android alarms, so Doze or a reboot can delay them; Tela catches up when it next opens. Rules act only on SMS delivered to Tela while it is the default SMS app, and rules/templates never sync anywhere.
+- **Auto-reply is a real SMS:** off unless enabled on a rule, can incur carrier charges, waits at least 60 minutes between replies per rule, skips company headers, blocked senders, STOP and auto-reply text, and does not retry failures.
+- **Link cards are URL-only:** they show the domain and URL and open the default browser; Tela does not fetch remote page titles or images.
 - **Behavioural learning is not ML:** Shield adjusts bounded sender/token weights from your feedback and explains them; hard fraud signals still win. A trained model is planned.
 - **Debug builds** can check the update channel and inspect releases, but **cannot install** the production-signed APK in place (Android requires matching package id and signing key).
 
@@ -121,7 +125,7 @@ Full details, security notes and a manual test checklist: **[docs/UPDATES.md](do
 - **Updater refinements**: neutral update wording without the hosting platform name, 6-hour resume recheck, and previously shipped check/auto-download/SHA-256/Android-confirmed install.
 - **Brand + launch**: vector logo, adaptive launcher icon, monochrome themed icon and the 2.6 s Compose launch animation (from 0.1/0.2).
 - **Real SMS core** (from 0.2): default-SMS-role setup, runtime permissions, real Telephony inbox/send/receive, dual-SIM labels, OTP lock-screen masking, `sms:`/`smsto:`/share/quick-reply intents and MMS-not-supported notice.
-- **Tests**: 62 JVM unit tests covering Shield rules and adaptive learning, link/DLT signals, SMS encoder, quiet hours, PIN/backup crypto, backup format migration, updater logic, formatting, sender keys and delivery state.
+- **Tests**: 88 JVM unit tests covering Shield rules and adaptive learning, link/DLT signals, SMS encoder, quiet hours, PIN/backup crypto, backup format migration, updater logic, formatting, sender keys, delivery state, inline-reply policy, on-device link detection and Flow 2.0 rule matching/cooldowns/loop guards/JSON stores.
 
 ## 🛡️ Tela Shield (on-device rules + adaptive learning)
 
@@ -276,23 +280,23 @@ Never commit your keystore or passwords. In GitHub Actions, store them as reposi
 2. **Real SMS core (shipped, v0.2.0-alpha01)** — default SMS role, runtime permissions, real Telephony provider inbox, `SmsManager` sending with multipart and dual-SIM selection, incoming SMS receiver, notifications with OTP lock-screen masking, intent handling, permanent SMS/MMS deletion.
 3. **Security + adaptive Shield + Flow (shipped, v0.3.0-alpha01/02)** — Tela Vault encryption, app lock, encrypted Clean Slate backups and restore, adaptive on-device Shield learning, link/DLT risk analysis, encrypted drafts, OTP auto-delete, quiet hours, notification quick actions, thread pin/mute, retry failed sends, sender management, neutral updater wording and periodic resume checks.
 4. **v2.0 (in progress)** — a phased major update (see [docs/V2_ROADMAP.md](docs/V2_ROADMAP.md)):
-   - **Phase 1 — Vault 2.0 + search:** encrypted backup **export/import** ✅, **clipboard OTP guard** ✅, **Security Health Dashboard** ✅ (all in `2.0.0-alpha01`); biometric lock, per-thread/per-category lock and full-text search next.
-   - **Phase 2 — Flow 2.0 automation:** if/then rules, auto-reply, scheduled send, templates, archiving, per-contact DND, daily digest.
-   - **Phase 3 — MMS + core:** real MMS send/receive/view/group, contact cards, per-contact SIM, on-device translation.
-   - **Phase 4 — AI Shield + Ledger:** on-device ML model, offline scam blocklist, one-tap 1930 reporting, sender-spoofing checks, **Tela Ledger** spending insights.
-   - **Phase 5 — polish:** Material You, widget, Quick Settings tiles, accessibility, localization.
+   - **Phase 1 — Vault 2.0 + search (complete):** encrypted backup export/import, clipboard OTP guard and Security Health Dashboard in `2.0.0-alpha01`; biometric app lock and per-thread secure in `2.0.0-alpha02`; per-category lock remains an optional future item.
+   - **Phase 2 — Flow 2.0 automation (complete, `2.0.0-alpha04`):** if/then rules, rule-based auto-reply, templates, scheduled send, archiving, per-contact DND, auto-clean by age and daily digest. `2.0.0-alpha03` shipped modern MessagingStyle notifications; `2.0.0-alpha04` also adds inline reply (phone numbers only) and on-device link previews.
+   - **Phase 3 — MMS + core (`2.0.0-alpha05`):** real MMS send/receive/view/group, contact cards, per-contact SIM, on-device translation.
+   - **Phase 4 — AI Shield + Ledger (`2.0.0-alpha06`):** on-device ML model, offline scam blocklist, one-tap 1930 reporting, sender-spoofing checks, **Tela Ledger** spending insights.
+   - **Phase 5 — polish (2.0.0):** Material You, widget, Quick Settings tiles, accessibility, localization.
 5. **v2.0.0 stable** — private pre-release validation, then **GPL-3.0** open source (license file to be added after confirmation).
 
 ## 🔐 Security and privacy (today)
 
 - Real SMS is read from and written to Android's Telephony provider on the device; Tela has no server and no cloud sync. That system store is not encrypted by Tela.
-- Tela's own local sensitive data — blocked/trusted senders, drafts, thread pin/mute preferences, Shield learning profile, app-lock PIN hash/salt and Clean Slate backups — is encrypted with Android Keystore AES-256-GCM via `SecureStore`/`DeviceKeyCrypto`. Legacy plaintext sender prefs and legacy plain-JSON backups are removed/migrated on upgrade.
-- Clean Slate backups use AES-256-GCM `.tela` envelopes; choose an optional passphrase (PBKDF2-HMAC-SHA256 + random salt) instead of the device-bound Keystore key. Backups stay in app-private `files/backups/` with no export/import UI yet.
+- Tela's own local sensitive data — blocked/trusted senders, drafts, thread pin/mute/secure/archived preferences, Shield learning profile, app-lock PIN hash/salt, Flow 2.0 templates/schedules/contact DND/rules/category overrides and Clean Slate backups — is encrypted with Android Keystore AES-256-GCM via `SecureStore`/`DeviceKeyCrypto`. Legacy plaintext sender prefs and legacy plain-JSON backups are removed/migrated on upgrade.
+- Clean Slate backups use AES-256-GCM `.tela` envelopes; choose an optional passphrase (PBKDF2-HMAC-SHA256 + random salt) instead of the device-bound Keystore key. Clean Slate backups stay in app-private `files/backups/`; you can also export an encrypted `.tela` copy to a file you choose and import it back from Settings → Backup & restore.
 - App lock uses a salted PBKDF2-HMAC-SHA256 PIN hash with a 5-attempt/30-second lockout, optional auto-lock timer and optional Android device screen-lock confirmation. While enabled, `FLAG_SECURE` blocks screenshots and recents previews; `filterTouchesWhenObscured` mitigates tapjacking.
 - Shield's adaptive profile stores only sender counters and word weights derived from feedback, never full message bodies, and nothing is uploaded.
 - The updater talks only to `api.github.com` and the release asset URLs over HTTPS; cleartext traffic is disabled in the manifest. Downloaded APKs stay in app-private storage and are shared only through a narrow `FileProvider` path (`files/updates/`). The updater does not upload message content or device identifiers; the hosting service receives standard HTTP request metadata.
 - Tela has **no analytics, ads or cloud sync**.
-- **Not yet true:** MMS download/viewing/sending, a trained ML classifier, biometric (fingerprint/face) app-lock unlock, per-thread/per-category lock, full-text inbox search, certificate pinning, and protection against a compromised or rooted device. App lock protects the Tela UI; it does not encrypt the system SMS database. Do not treat this alpha as a hardened secure messenger yet.
+- **Not yet true:** MMS download/viewing/sending, a trained ML classifier, per-category lock, certificate pinning, and protection against a compromised or rooted device. Link previews never fetch remote metadata. App lock protects the Tela UI; it does not encrypt the system SMS database. Do not treat this alpha as a hardened secure messenger yet.
 
 ## 📄 License
 

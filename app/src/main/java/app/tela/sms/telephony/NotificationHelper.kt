@@ -7,9 +7,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import app.tela.sms.MainActivity
 import app.tela.sms.R
 import app.tela.sms.data.TelaCategory
@@ -19,7 +21,9 @@ object NotificationHelper {
 
     const val CHANNEL_MESSAGES = "tela_messages"
     const val CHANNEL_MMS = "tela_mms"
+    const val CHANNEL_AUTOMATION = "tela_automation"
     private const val MMS_NOTIFICATION_ID = 0x7f0f0001
+    private const val DIGEST_NOTIFICATION_ID = 0x7f0f0002
     private const val BRAND_INDIGO = 0xFF292EA6.toInt()
 
     fun ensureChannels(context: Context) {
@@ -39,8 +43,16 @@ object NotificationHelper {
         ).apply {
             description = "Picture message notifications"
         }
+        val automation = NotificationChannel(
+            CHANNEL_AUTOMATION,
+            "Tela Flow",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Flow rule alerts and the daily digest"
+        }
         manager.createNotificationChannel(messages)
         manager.createNotificationChannel(mms)
+        manager.createNotificationChannel(automation)
     }
 
     @SuppressLint("MissingPermission")
@@ -110,6 +122,41 @@ object NotificationHelper {
                 .setWhen(timestamp)
                 .build()
             builder.setPublicVersion(publicVersion)
+        }
+
+        // Inline reply: only real phone numbers with personal messages get a reply box.
+        // Company/service senders (DLT headers, OTP, transactions, promotions, spam,
+        // fraud) never show it, so users cannot accidentally text a sender ID.
+        if (InlineReplyPolicy.canReply(address, category)) {
+            val replyIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
+                action = NotificationReplyReceiver.ACTION_NOTIF_REPLY
+                putExtra(NotificationReplyReceiver.EXTRA_ADDRESS, address)
+                putExtra(NotificationReplyReceiver.EXTRA_THREAD_ID, threadId)
+            }
+            val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            val replyPendingIntent = PendingIntent.getBroadcast(
+                context,
+                notificationId(threadId) * 37 + 7,
+                replyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+            )
+            val remoteInput = RemoteInput.Builder(NotificationReplyReceiver.KEY_REPLY_TEXT)
+                .setLabel("Reply to $title")
+                .build()
+            val replyAction = NotificationCompat.Action.Builder(
+                R.drawable.ic_stat_tela,
+                "Reply",
+                replyPendingIntent,
+            )
+                .addRemoteInput(remoteInput)
+                .setAllowGeneratedReplies(true)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                .build()
+            builder.addAction(replyAction)
         }
 
         // Quick actions work without opening Tela.
@@ -212,6 +259,65 @@ object NotificationHelper {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(MMS_NOTIFICATION_ID, notification) }
+    }
+
+    /** Notification posted by a Flow rule's "Notify" action. Never includes hidden bodies. */
+    @SuppressLint("MissingPermission")
+    fun notifyRule(context: Context, notificationId: Int, title: String, text: String) {
+        if (!TelephonyPermissions.canPostNotifications(context)) return
+        ensureChannels(context)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_AUTOMATION)
+            .setSmallIcon(R.drawable.ic_stat_tela)
+            .setColor(BRAND_INDIGO)
+            .setContentTitle(title.ifBlank { "Tela Flow" })
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(notificationId, notification) }
+    }
+
+    /** Count-only daily digest: never includes message bodies or sender names. */
+    @SuppressLint("MissingPermission")
+    fun notifyDigest(context: Context, unread: Int, flagged: Int, otps: Int) {
+        if (!TelephonyPermissions.canPostNotifications(context)) return
+        ensureChannels(context)
+        val summary = buildString {
+            append("$unread unread")
+            if (flagged > 0) append(" • $flagged flagged by Shield")
+            if (otps > 0) append(" • $otps OTP${if (otps == 1) "" else "s"} waiting")
+        }
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            DIGEST_NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_AUTOMATION)
+            .setSmallIcon(R.drawable.ic_stat_tela)
+            .setColor(BRAND_INDIGO)
+            .setContentTitle("Your Tela digest")
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(DIGEST_NOTIFICATION_ID, notification) }
     }
 
     fun cancel(context: Context, threadId: Long) {

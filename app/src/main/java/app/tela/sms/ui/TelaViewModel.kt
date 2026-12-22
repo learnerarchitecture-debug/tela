@@ -42,7 +42,18 @@ import app.tela.sms.telephony.TelephonyEvents
 import app.tela.sms.telephony.TelephonyFormatting
 import app.tela.sms.telephony.TelephonyPermissions
 import app.tela.sms.telephony.TelephonyRepository
+import app.tela.sms.telephony.QuietHours
 import app.tela.sms.telephony.ThreadPrefs
+import app.tela.sms.telephony.automation.AutomationJson
+import app.tela.sms.telephony.automation.AutomationRule
+import app.tela.sms.telephony.automation.ContactDnd
+import app.tela.sms.telephony.automation.ContactDndStore
+import app.tela.sms.telephony.automation.MessageTemplate
+import app.tela.sms.telephony.automation.RuleStore
+import app.tela.sms.telephony.automation.ScheduledMessage
+import app.tela.sms.telephony.automation.ScheduledStatus
+import app.tela.sms.telephony.automation.ScheduledStore
+import app.tela.sms.telephony.automation.TemplateStore
 import app.tela.sms.updates.UpdateManager
 import app.tela.sms.updates.UpdateRelease
 import app.tela.sms.updates.UpdateState
@@ -56,6 +67,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /** Prefill payload when another app shares text with Tela. */
 data class ComposeRequest(
@@ -173,6 +185,27 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var securedThreadIds by mutableStateOf(ThreadPrefs.securedThreadIds(application))
         private set
 
+    // ---- Flow 2.0 automation state ----
+
+    var archivedThreadIds by mutableStateOf(ThreadPrefs.archivedThreadIds(application))
+        private set
+    var templates by mutableStateOf<List<MessageTemplate>>(emptyList())
+        private set
+    var scheduledMessages by mutableStateOf<List<ScheduledMessage>>(emptyList())
+        private set
+    var automationRules by mutableStateOf<List<AutomationRule>>(emptyList())
+        private set
+    var contactDndMap by mutableStateOf<Map<String, ContactDnd>>(emptyMap())
+        private set
+    var digestEnabled by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, false))
+        private set
+    var digestHour by mutableStateOf(prefs.getInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, 18).coerceIn(0, 23))
+        private set
+    var autoCleanDays by mutableStateOf(
+        AUTO_CLEAN_CATEGORIES.associateWith { FlowAutomation.autoCleanDays(application, it) },
+    )
+        private set
+
     var shieldStats by mutableStateOf(ShieldLearning.stats(application))
         private set
 
@@ -210,7 +243,27 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            TelephonyEvents.changes.collect { refreshInbox() }
+            val loaded = withContext(Dispatchers.IO) {
+                AutomationSnapshot(
+                    templates = runCatching { TemplateStore.all(application) }
+                        .getOrDefault(emptyList()),
+                    scheduled = runCatching {
+                        ScheduledStore.all(application).sortedBy { it.sendAtEpochMs }
+                    }.getOrDefault(emptyList()),
+                    rules = runCatching { RuleStore.all(application) }.getOrDefault(emptyList()),
+                    dnd = runCatching { ContactDndStore.all(application) }.getOrDefault(emptyMap()),
+                )
+            }
+            templates = loaded.templates
+            scheduledMessages = loaded.scheduled
+            automationRules = loaded.rules
+            contactDndMap = loaded.dnd
+        }
+        viewModelScope.launch {
+            TelephonyEvents.changes.collect {
+                refreshInbox()
+                refreshAutomationLists()
+            }
         }
         viewModelScope.launch {
             TelaIntentRouter.requests.collect { request ->
@@ -236,10 +289,17 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         maybeLockOnResume()
         refreshTelephonyStatus(triggerReload = false)
         refreshInbox()
-        if (smsReady && autoDeleteOtpMinutes > 0) {
+        refreshAutomationLists()
+        if (smsReady) {
             val shield = shieldEnabled
             viewModelScope.launch(Dispatchers.IO) {
-                runCatching { FlowAutomation.cleanupExpiredOtps(app, shield) }
+                runCatching {
+                    if (autoDeleteOtpMinutes > 0) FlowAutomation.cleanupExpiredOtps(app, shield)
+                    // Catch up on Flow 2.0 work that alarms may have missed (Doze/reboot).
+                    FlowAutomation.deliverDueScheduled(app)
+                    FlowAutomation.cleanupExpiredByAge(app, shield)
+                    FlowAutomation.postDigestIfDue(app)
+                }
             }
         }
         if (hasOnboarded && autoDownloadUpdates && !isLocked) {
@@ -679,6 +739,296 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun isConversationSecured(conversation: Conversation): Boolean =
         conversation.threadId?.let { it in securedThreadIds } ?: false
+
+    // ---- Flow 2.0 automation ----
+
+    private fun refreshAutomationLists() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                Triple(
+                    runCatching { ScheduledStore.all(app).sortedBy { it.sendAtEpochMs } }
+                        .getOrDefault(emptyList()),
+                    runCatching { RuleStore.all(app) }.getOrDefault(emptyList()),
+                    runCatching { ContactDndStore.all(app) }.getOrDefault(emptyMap()),
+                )
+            }
+            scheduledMessages = loaded.first
+            automationRules = loaded.second
+            contactDndMap = loaded.third
+            archivedThreadIds = ThreadPrefs.archivedThreadIds(app)
+            mutedThreadIds = ThreadPrefs.mutedThreadIds(app)
+        }
+    }
+
+    // Templates
+
+    fun saveTemplate(name: String, body: String, id: String? = null) {
+        val app = getApplication<Application>()
+        val trimmedBody = body.trim()
+        if (trimmedBody.isEmpty()) {
+            actionNotice = "Template text can't be empty."
+            return
+        }
+        val existing = templates
+        val isNew = id == null || existing.none { it.id == id }
+        if (isNew && existing.size >= AutomationJson.MAX_TEMPLATES) {
+            actionNotice = "Template limit reached (${AutomationJson.MAX_TEMPLATES}). Delete one first."
+            return
+        }
+        val template = MessageTemplate(
+            id = id ?: UUID.randomUUID().toString(),
+            name = name.trim().ifEmpty { trimmedBody.take(20) },
+            body = trimmedBody,
+        )
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                runCatching { TemplateStore.save(app, template) }.getOrDefault(existing)
+            }
+            templates = updated
+            actionNotice = if (isNew) "Template saved." else "Template updated."
+        }
+    }
+
+    fun deleteTemplate(id: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            templates = withContext(Dispatchers.IO) {
+                runCatching { TemplateStore.delete(app, id) }.getOrDefault(templates)
+            }
+            actionNotice = "Template deleted."
+        }
+    }
+
+    // Scheduled send
+
+    fun scheduleMessage(
+        address: String,
+        body: String,
+        atEpochMs: Long,
+        subscriptionId: Int = -1,
+    ): Boolean {
+        val app = getApplication<Application>()
+        val trimmedBody = body.trim()
+        if (!smsReady) {
+            actionNotice = "Set Tela as your default SMS app first."
+            return false
+        }
+        if (address.isBlank()) {
+            actionNotice = "Add a phone number first."
+            return false
+        }
+        if (trimmedBody.isEmpty()) {
+            actionNotice = "Message is empty."
+            return false
+        }
+        if (atEpochMs <= System.currentTimeMillis()) {
+            actionNotice = "Choose a time in the future."
+            return false
+        }
+        if (scheduledMessages.count { it.status == ScheduledStatus.PENDING } >= AutomationJson.MAX_SCHEDULED) {
+            actionNotice = "Scheduled message limit reached (${AutomationJson.MAX_SCHEDULED})."
+            return false
+        }
+        val message = ScheduledMessage(
+            id = UUID.randomUUID().toString(),
+            address = address.trim(),
+            body = trimmedBody,
+            sendAtEpochMs = atEpochMs,
+            subscriptionId = subscriptionId,
+        )
+        scheduledMessages = (scheduledMessages + message).sortedBy { it.sendAtEpochMs }
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.IO) {
+                runCatching {
+                    ScheduledStore.upsert(app, message).also {
+                        FlowAutomation.scheduleMessageSend(app, message)
+                    }
+                }.getOrDefault(scheduledMessages)
+            }
+            scheduledMessages = stored.sortedBy { it.sendAtEpochMs }
+            actionNotice = "Scheduled for ${formatScheduledTime(atEpochMs)}."
+        }
+        return true
+    }
+
+    fun cancelScheduled(id: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.IO) {
+                runCatching {
+                    FlowAutomation.cancelScheduledAlarm(app, id)
+                    ScheduledStore.updateStatus(app, id, ScheduledStatus.CANCELLED)
+                    ScheduledStore.all(app)
+                }.getOrDefault(scheduledMessages)
+            }
+            scheduledMessages = stored.sortedBy { it.sendAtEpochMs }
+            actionNotice = "Scheduled message cancelled."
+        }
+    }
+
+    fun deleteScheduled(id: String) {
+        val app = getApplication<Application>()
+        scheduledMessages = scheduledMessages.filterNot { it.id == id }
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.IO) {
+                runCatching {
+                    FlowAutomation.cancelScheduledAlarm(app, id)
+                    ScheduledStore.delete(app, id)
+                    ScheduledStore.all(app).sortedBy { it.sendAtEpochMs }
+                }.getOrDefault(scheduledMessages)
+            }
+            scheduledMessages = stored
+        }
+    }
+
+    fun pendingScheduledCountFor(address: String): Int {
+        val key = SenderOverrides.normalizeKey(address)
+        return scheduledMessages.count {
+            it.status == ScheduledStatus.PENDING && SenderOverrides.normalizeKey(it.address) == key
+        }
+    }
+
+    private fun formatScheduledTime(epochMs: Long): String =
+        SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(epochMs))
+
+    // Archiving
+
+    fun toggleArchiveConversation(id: String) {
+        val app = getApplication<Application>()
+        val index = conversations.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val threadId = conversations[index].threadId
+        if (threadId == null) {
+            actionNotice = "Send a message first, then archive this conversation."
+            return
+        }
+        val archived = ThreadPrefs.toggleArchive(app, threadId)
+        archivedThreadIds = ThreadPrefs.archivedThreadIds(app)
+        actionNotice = if (archived) {
+            "Conversation archived. SMS are kept and the Archived filter shows it."
+        } else {
+            "Conversation moved back to the inbox."
+        }
+    }
+
+    fun isConversationArchived(conversation: Conversation): Boolean =
+        conversation.threadId?.let { it in archivedThreadIds } ?: false
+
+    // Per-contact DND
+
+    fun contactDnd(address: String): ContactDnd? =
+        contactDndMap[SenderOverrides.normalizeKey(address)]
+
+    fun isContactDndActive(address: String): Boolean =
+        contactDndMap[SenderOverrides.normalizeKey(address)]?.enabled == true
+
+    fun setContactDnd(address: String, dnd: ContactDnd?) {
+        val app = getApplication<Application>()
+        val key = SenderOverrides.normalizeKey(address)
+        runCatching {
+            if (dnd == null || !dnd.enabled) {
+                ContactDndStore.remove(app, address)
+            } else {
+                ContactDndStore.set(app, dnd)
+            }
+        }
+        contactDndMap = runCatching { ContactDndStore.all(app) }.getOrDefault(contactDndMap)
+        actionNotice = if (dnd != null && dnd.enabled) {
+            "Notifications silenced for this contact during " +
+                "${QuietHours.formatHour(dnd.startHour)}–${QuietHours.formatHour(dnd.endHour)}."
+        } else if (key.isNotEmpty()) {
+            "Contact DND turned off."
+        } else {
+            null
+        }
+    }
+
+    // Rules
+
+    fun saveRule(rule: AutomationRule) {
+        val app = getApplication<Application>()
+        val existing = automationRules
+        val isNew = existing.none { it.id == rule.id }
+        if (isNew && existing.size >= AutomationJson.MAX_RULES) {
+            actionNotice = "Rule limit reached (${AutomationJson.MAX_RULES}). Delete one first."
+            return
+        }
+        val previous = existing.firstOrNull { it.id == rule.id }
+        val toSave = rule.copy(lastFiredEpochMs = previous?.lastFiredEpochMs ?: rule.lastFiredEpochMs)
+        viewModelScope.launch {
+            automationRules = withContext(Dispatchers.IO) {
+                runCatching { RuleStore.upsert(app, toSave) }.getOrDefault(existing)
+            }
+            actionNotice = if (isNew) "Rule saved." else "Rule updated."
+        }
+    }
+
+    fun deleteRule(id: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            automationRules = withContext(Dispatchers.IO) {
+                runCatching {
+                    RuleStore.delete(app, id)
+                    RuleStore.all(app)
+                }.getOrDefault(automationRules)
+            }
+            actionNotice = "Rule deleted."
+        }
+    }
+
+    fun setRuleEnabled(id: String, enabled: Boolean) {
+        val app = getApplication<Application>()
+        automationRules = automationRules.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { RuleStore.setEnabled(app, id, enabled) }
+        }
+    }
+
+    // Auto-clean & daily digest
+
+    fun updateAutoCleanDays(category: TelaCategory, days: Int) {
+        val app = getApplication<Application>()
+        val clean = days.coerceAtLeast(0)
+        prefs.edit().putInt(TelaPrefs.autoCleanKey(category.name), clean).apply()
+        autoCleanDays = autoCleanDays + (category to clean)
+        actionNotice = if (clean <= 0) {
+            "Auto-delete for ${category.label} turned off."
+        } else {
+            "Auto-delete ${category.label} older than $clean days."
+        }
+        if (clean > 0) {
+            val shield = shieldEnabled
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { FlowAutomation.cleanupExpiredByAge(app, shield) }
+            }
+        }
+    }
+
+    fun updateDigest(enabled: Boolean, hour: Int) {
+        val app = getApplication<Application>()
+        val cleanHour = hour.coerceIn(0, 23)
+        digestEnabled = enabled
+        digestHour = cleanHour
+        prefs.edit()
+            .putBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, enabled)
+            .putInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, cleanHour)
+            .apply()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (enabled) {
+                    FlowAutomation.scheduleDailyDigest(app, cleanHour)
+                } else {
+                    FlowAutomation.cancelDailyDigest(app)
+                }
+            }
+        }
+        actionNotice = if (enabled) {
+            "Daily digest on at ${QuietHours.formatHour(cleanHour)}."
+        } else {
+            "Daily digest off."
+        }
+    }
 
     /** Reloads real SMS from the Telephony provider on a background thread. */
     fun refreshInbox() {
@@ -1588,5 +1938,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private const val MAX_UNLOCK_ATTEMPTS = 5
         private const val UNLOCK_LOCKOUT_MS = 30_000L
         private const val AUTO_UPDATE_RECHECK_MS = 6 * 60 * 60 * 1000L
+        private val AUTO_CLEAN_CATEGORIES = listOf(
+            TelaCategory.OTP,
+            TelaCategory.TRANSACTIONS,
+            TelaCategory.PROMOTIONS,
+            TelaCategory.SPAM,
+        )
     }
+
+    private data class AutomationSnapshot(
+        val templates: List<MessageTemplate>,
+        val scheduled: List<ScheduledMessage>,
+        val rules: List<AutomationRule>,
+        val dnd: Map<String, ContactDnd>,
+    )
 }

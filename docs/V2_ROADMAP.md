@@ -40,7 +40,7 @@ green; lint clean.
 
 ---
 
-## Phase 2 — `2.0.0-alpha03`: Flow 2.0 Automation Engine
+## Phase 2 — Flow 2.0 Automation Engine (COMPLETE: `2.0.0-alpha04`)
 
 > **Detailed implementation spec:** [V2_PHASE2_FLOW_AUTOMATION.md](V2_PHASE2_FLOW_AUTOMATION.md)
 > — data models, storage keys, function signatures, UI, edge cases, acceptance criteria and tests.
@@ -48,22 +48,34 @@ green; lint clean.
 The strongest automation story. Builds on `FlowAutomation`, `QuietHours`, `DraftStore`,
 `ThreadPrefs`, `SenderOverrides`.
 
-| Feature | What it does | Tags | Effort |
-|---|---|---|---|
-| User-defined rules (if/then) | "if sender X and body contains Y → label/archive/mute/auto-reply/notify/delete" | Automation | L |
-| Auto-reply & smart replies | Preset/custom replies per sender or keyword, sent via `SmsManager` | Automation | M |
-| Scheduled send + templates | Compose now / send later; saved message snippets | Automation | S |
-| Auto-labeling & smart categories | Rule- and ML-assisted classification | Automation | M |
-| Per-contact DND + archiving | Quiet hours per contact; hide threads without deleting | Automation | M |
-| Auto-clean by age/category | Extend OTP auto-delete to transactions/promotions | Automation | S |
-| Daily digest | Summarize important unread messages | Automation | M |
+> **Version note:** this phase was originally slotted as `2.0.0-alpha03`. That version slot
+> shipped modern MessagingStyle notifications instead (plus the foundation for inline reply and
+> link previews), so Phase 2 shipped as **`2.0.0-alpha04`** and later phases moved down one slot.
+
+| Feature | What it does | Tags | Effort | Status |
+|---|---|---|---|---|
+| User-defined rules (if/then) | "if sender X and body contains Y → label/archive/mute/block/trust/notify/auto-reply/delete" | Automation | L | ✅ `2.0.0-alpha04` |
+| Auto-reply (rules) | Preset template or custom text via `SmsManager`; off by default, 60-min minimum cooldown, loop guards, default-SMS required (no AI-generated replies) | Automation | M | ✅ `2.0.0-alpha04` |
+| Scheduled send + templates | Composer Send later (best-effort inexact alarms + resume catch-up); encrypted template CRUD and composer insert | Automation | S | ✅ `2.0.0-alpha04` |
+| Auto-labeling | Shield category plus rule relabels stored per thread in encrypted storage; Fraud can never be downgraded (still no trained ML) | Automation | M | ✅ `2.0.0-alpha04` |
+| Per-contact DND + archiving | Contact silence window with trusted bypass; archive hides from main inbox without deleting SMS | Automation | M | ✅ `2.0.0-alpha04` |
+| Auto-clean by age/category | OTP, Transactions, Promotions, Spam older than 7/30/90 days; Personal never touched | Automation | S | ✅ `2.0.0-alpha04` |
+| Daily digest | Count-only once-a-day notification (unread, Shield-flagged, OTPs waiting) at a chosen hour | Automation | M | ✅ `2.0.0-alpha04` |
+
+**Status (`2.0.0-alpha04`):** complete. Encrypted stores for templates, schedules, contact DND
+and rules; `FlowEngine` hooked into `SmsDeliverReceiver`; `FlowActionReceiver` for scheduled
+sends and digest; Settings → Automation, composer and inbox surfaces; 88 JVM unit tests green.
 
 **Exit criteria:** a user rule fires end-to-end; auto-reply and scheduled send work; archive
-hides without deleting; digest summarizes; tests green.
+hides without deleting; digest summarizes; tests green. — **Met.**
+
+**Honest limitations:** alarms are inexact (Doze/reboot can delay, catch-up runs on app open);
+auto-reply costs carrier SMS and is rate-limited; rules only act on SMS delivered while Tela is
+the default SMS app; no cloud sync; link previews are on-device URL cards only.
 
 ---
 
-## Phase 3 — `2.0.0-alpha04`: MMS + Messaging Core
+## Phase 3 — `2.0.0-alpha05`: MMS + Messaging Core
 
 > **Detailed implementation spec:** [V2_PHASE3_MMS_CORE.md](V2_PHASE3_MMS_CORE.md)
 > — MMS receive/view/send architecture, carrier-config handling, contact cards, per-contact SIM
@@ -83,7 +95,7 @@ offline; no regression to SMS; tests green.
 
 ---
 
-## Phase 4 — `2.0.0-alpha05`: AI Shield + Tela Ledger
+## Phase 4 — `2.0.0-alpha06`: AI Shield + Tela Ledger
 
 The AI and unique-India story. Builds on `ShieldEngine`, `AdaptiveShield`, `LinkRiskAnalyzer`.
 

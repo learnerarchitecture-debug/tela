@@ -3,6 +3,8 @@
 **Audience:** any AI model or developer implementing this feature set from scratch.
 **Self-contained:** §1 gives the codebase context needed; you do not need prior conversation history.
 **Target:** `app.tela.sms`, Kotlin 2.0.21, Jetpack Compose (Material 3), `minSdk 26`, JDK 17.
+**Status:** implemented and shipped in **`2.0.0-alpha04`** (originally slotted as `alpha03`; see
+[CHANGELOG.md](../CHANGELOG.md)). Honest limitations are listed in §9 and in the README.
 
 ---
 

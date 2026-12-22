@@ -18,6 +18,7 @@ import app.tela.sms.data.ShieldEngine
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.dominantCategory
 import app.tela.sms.security.BackupConversation
+import app.tela.sms.telephony.automation.CategoryOverrideStore
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -157,6 +158,8 @@ object TelephonyRepository {
         val pinnedThreads = ThreadPrefs.pinnedThreadIds(context)
         val blockedKeys = SenderOverrides.blockedKeys(context)
         val trustedKeys = SenderOverrides.trustedKeys(context)
+        // Flow rule relabels (advisory). Fraud is never downgraded by an override.
+        val categoryOverrides = runCatching { CategoryOverrideStore.all(context) }.getOrDefault(emptyMap())
 
         val conversations = grouped.mapNotNull { (threadId, threadRows) ->
             val address = threadRows.lastOrNull { it.address.isNotBlank() }?.address.orEmpty()
@@ -179,7 +182,13 @@ object TelephonyRepository {
                 )
             }
             val latestSubId = threadRows.lastOrNull { it.subId >= 0 }?.subId ?: -1
-            val category = dominantCategory(messages)
+            val shieldCategory = dominantCategory(messages)
+            val override = categoryOverrides[threadId]
+            val category = when {
+                override == null -> shieldCategory
+                shieldCategory == TelaCategory.FRAUD && override != TelaCategory.FRAUD -> shieldCategory
+                else -> override
+            }
             Conversation(
                 id = "thread-$threadId",
                 name = contactName ?: address.ifBlank { "Unknown sender" },

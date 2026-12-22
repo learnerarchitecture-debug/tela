@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -22,26 +23,34 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -52,10 +61,12 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,8 +82,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -81,15 +100,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
+import app.tela.sms.data.LinkDetector
 import app.tela.sms.data.Message
 import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.telephony.QuietHours
+import app.tela.sms.telephony.SenderOverrides
 import app.tela.sms.telephony.TelephonyFormatting
+import app.tela.sms.telephony.automation.ContactDnd
+import app.tela.sms.telephony.automation.MessageTemplate
 import app.tela.sms.ui.components.CategoryBadge
 import app.tela.sms.ui.components.TelaAvatar
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
 import app.tela.sms.ui.theme.categoryTone
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ConversationScreen(
@@ -111,9 +139,19 @@ fun ConversationScreen(
     isSecured: Boolean = false,
     onToggleSecure: () -> Unit = {},
     onOtpCopied: () -> Unit = {},
+    isArchived: Boolean = false,
+    onToggleArchive: () -> Unit = {},
+    contactDnd: ContactDnd? = null,
+    onSaveContactDnd: (ContactDnd?) -> Unit = {},
+    templates: List<MessageTemplate> = emptyList(),
+    scheduledCount: Int = 0,
+    onSchedule: (String, Long) -> Boolean = { _, _ -> false },
 ) {
     BackHandler(onBack = onBack)
 
+    var showTemplates by remember { mutableStateOf(false) }
+    var showSchedule by remember { mutableStateOf(false) }
+    var showDnd by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -168,10 +206,14 @@ fun ConversationScreen(
                         conversation = conversation,
                         isMuted = isMuted,
                         isSecured = isSecured,
+                        isArchived = isArchived,
+                        contactDndActive = contactDnd?.enabled == true,
                         onBack = onBack,
                         onTogglePin = onTogglePin,
                         onToggleMute = onToggleMute,
                         onToggleSecure = onToggleSecure,
+                        onToggleArchive = onToggleArchive,
+                        onOpenDnd = { showDnd = true },
                     )
                 },
                 bottomBar = {
@@ -192,6 +234,9 @@ fun ConversationScreen(
                                 )
                             }
                         },
+                        scheduledCount = scheduledCount,
+                        onOpenTemplates = { showTemplates = true },
+                        onOpenSchedule = { showSchedule = true },
                     )
                 },
             ) { innerPadding ->
@@ -244,6 +289,42 @@ fun ConversationScreen(
             }
         }
     }
+
+    if (showTemplates) {
+        TemplatePickerDialog(
+            templates = templates,
+            onPick = { body ->
+                draft = if (draft.isBlank()) body else draft.trimEnd() + " " + body
+                showTemplates = false
+            },
+            onDismiss = { showTemplates = false },
+        )
+    }
+
+    if (showSchedule) {
+        ScheduleDialog(
+            onDismiss = { showSchedule = false },
+            onSchedule = { atEpochMs ->
+                val body = draft.trim()
+                showSchedule = false
+                if (body.isNotEmpty() && onSchedule(body, atEpochMs)) {
+                    draft = ""
+                }
+            },
+        )
+    }
+
+    if (showDnd) {
+        ContactDndDialog(
+            address = conversation.address,
+            initial = contactDnd,
+            onDismiss = { showDnd = false },
+            onSave = { dnd ->
+                showDnd = false
+                onSaveContactDnd(dnd)
+            },
+        )
+    }
 }
 
 @Composable
@@ -251,10 +332,14 @@ private fun ConversationTopBar(
     conversation: Conversation,
     isMuted: Boolean,
     isSecured: Boolean,
+    isArchived: Boolean,
+    contactDndActive: Boolean,
     onBack: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleSecure: () -> Unit,
+    onToggleArchive: () -> Unit,
+    onOpenDnd: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
@@ -350,6 +435,36 @@ private fun ConversationTopBar(
                         onClick = {
                             menuOpen = false
                             onToggleSecure()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isArchived) "Unarchive conversation" else "Archive conversation") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Archive,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onToggleArchive()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (contactDndActive) "Contact DND: on…" else "Silence this contact…",
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsPaused,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onOpenDnd()
                         },
                     )
                 }
@@ -483,6 +598,51 @@ private fun MessageBubble(
         }
     }
 
+    // Links are detected on-device (no network fetch): each URL is highlighted and
+    // tappable, and the first link gets a compact card that opens the default browser.
+    val links = remember(message.body) { LinkDetector.findAll(message.body) }
+    val uriHandler = LocalUriHandler.current
+    val linkColor = if (outgoing) scheme.onPrimary else scheme.primary
+    val linkStyles = remember(linkColor) {
+        TextLinkStyles(
+            style = SpanStyle(
+                color = linkColor,
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = TextDecoration.Underline,
+            ),
+        )
+    }
+    val linkListener = remember(uriHandler) {
+        LinkInteractionListener { link ->
+            if (link is LinkAnnotation.Url) {
+                runCatching { uriHandler.openUri(link.url) }
+            }
+        }
+    }
+    val bodyText = remember(message.body, links, linkStyles, linkListener) {
+        if (links.isEmpty()) {
+            AnnotatedString(message.body)
+        } else {
+            buildAnnotatedString {
+                var cursor = 0
+                links.forEach { detected ->
+                    if (detected.start > cursor) append(message.body.substring(cursor, detected.start))
+                    val annotation = LinkAnnotation.Url(
+                        url = detected.url,
+                        styles = linkStyles,
+                        linkInteractionListener = linkListener,
+                    )
+                    withLink(annotation) {
+                        append(message.body.substring(detected.start, detected.end))
+                    }
+                    cursor = detected.end
+                }
+                if (cursor < message.body.length) append(message.body.substring(cursor))
+            }
+        }
+    }
+    val primaryLink = links.firstOrNull()
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
@@ -499,11 +659,69 @@ private fun MessageBubble(
             ) {
                 Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)) {
                     Text(
-                        text = message.body,
+                        text = bodyText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = contentColor,
                         lineHeight = 20.sp,
                     )
+
+                    if (primaryLink != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            onClick = { runCatching { uriHandler.openUri(primaryLink.url) } },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (outgoing) {
+                                scheme.onPrimary.copy(alpha = 0.14f)
+                            } else {
+                                scheme.surfaceVariant
+                            },
+                            contentColor = contentColor,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = null,
+                                    tint = linkColor,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.widthIn(max = 220.dp)) {
+                                    Text(
+                                        text = primaryLink.domain,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = primaryLink.display,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = contentColor.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = "Open in browser",
+                                    tint = contentColor.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                        if (links.size > 1) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${links.size} links • tap any link or this card to open your browser",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor.copy(alpha = 0.72f),
+                            )
+                        }
+                    }
 
                     if (otpCode != null) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -624,6 +842,9 @@ private fun MessageComposer(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onAttach: () -> Unit,
+    scheduledCount: Int = 0,
+    onOpenTemplates: () -> Unit = {},
+    onOpenSchedule: () -> Unit = {},
 ) {
     val smsInfo = remember(draft) { SmsEncoder.analyze(draft) }
     Surface(
@@ -632,6 +853,38 @@ private fun MessageComposer(
     ) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onOpenTemplates,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.TextSnippet, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Templates", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(
+                    onClick = onOpenSchedule,
+                    enabled = draft.isNotBlank(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Send later", style = MaterialTheme.typography.labelMedium)
+                }
+                if (scheduledCount > 0) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "$scheduledCount scheduled",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -711,5 +964,220 @@ private fun MessageComposer(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TemplatePickerDialog(
+    templates: List<MessageTemplate>,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Insert a template") },
+        text = {
+            if (templates.isEmpty()) {
+                Text(
+                    text = "No templates yet. Add them in Settings → Tela Flow → Templates.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    templates.forEach { template ->
+                        Surface(
+                            onClick = { onPick(template.body) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                            ) {
+                                Text(template.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = template.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+private fun formatScheduleTime(epochMs: Long): String =
+    SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(epochMs))
+
+@Composable
+private fun ScheduleDialog(
+    onDismiss: () -> Unit,
+    onSchedule: (Long) -> Unit,
+) {
+    val presets = remember {
+        val now = System.currentTimeMillis()
+        fun atNext(hour: Int): Long {
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (cal.timeInMillis <= now + 5 * 60_000L) cal.add(Calendar.DAY_OF_YEAR, 1)
+            return cal.timeInMillis
+        }
+        listOf(
+            "In 30 minutes" to now + 30 * 60_000L,
+            "In 1 hour" to now + 60 * 60_000L,
+            "In 3 hours" to now + 3 * 60 * 60_000L,
+            "At 8:00 PM" to atNext(20),
+            "At 9:00 AM" to atNext(9),
+        )
+    }
+    var selectedIndex by remember { mutableStateOf(0) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Send later") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Tela Flow sends this SMS at the chosen time. Alarms are best-effort: Doze or a reboot can delay it, and Tela sends it on next open if it was missed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                presets.forEachIndexed { index, (label, at) ->
+                    val checked = index == selectedIndex
+                    Surface(
+                        onClick = { selectedIndex = index },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (checked) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = checked, onClick = { selectedIndex = index })
+                            Column {
+                                Text(label, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = formatScheduleTime(at),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSchedule(presets[selectedIndex].second) }) { Text("Schedule") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ContactDndDialog(
+    address: String,
+    initial: ContactDnd?,
+    onDismiss: () -> Unit,
+    onSave: (ContactDnd?) -> Unit,
+) {
+    var enabled by remember { mutableStateOf(initial?.enabled ?: true) }
+    var startHour by remember { mutableStateOf(initial?.startHour ?: 22) }
+    var endHour by remember { mutableStateOf(initial?.endHour ?: 7) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Silence this contact") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Notifications from ${address.ifBlank { "this sender" }} are silenced during this window. Messages are still saved, and trusted senders still alert.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Enable contact DND",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+                if (enabled) {
+                    DndHourRow("Starts", startHour) { delta ->
+                        startHour = ((startHour + delta) % 24 + 24) % 24
+                    }
+                    DndHourRow("Ends", endHour) { delta ->
+                        endHour = ((endHour + delta) % 24 + 24) % 24
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        if (enabled) {
+                            ContactDnd(
+                                addressKey = SenderOverrides.normalizeKey(address),
+                                startHour = startHour,
+                                endHour = endHour,
+                                enabled = true,
+                            )
+                        } else {
+                            null
+                        },
+                    )
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (initial != null) {
+                    TextButton(onClick = { onSave(null) }) { Text("Turn off") }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DndHourRow(
+    label: String,
+    hour: Int,
+    onShift: (Int) -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(QuietHours.formatHour(hour), style = MaterialTheme.typography.titleSmall)
+        }
+        TextButton(onClick = { onShift(-1) }) { Text("−1h") }
+        TextButton(onClick = { onShift(1) }) { Text("+1h") }
     }
 }

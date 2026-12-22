@@ -13,6 +13,7 @@ object ThreadPrefs {
     private const val KEY_PINNED = "threads_pinned_v1"
     private const val KEY_MUTED = "threads_muted_v1"
     private const val KEY_SECURED = "threads_secured_v1"
+    private const val KEY_ARCHIVED = "threads_archived_v1"
 
     fun pinnedThreadIds(context: Context): Set<Long> =
         parseIds(SecureStore.getStringSet(context, KEY_PINNED))
@@ -23,11 +24,44 @@ object ThreadPrefs {
     fun securedThreadIds(context: Context): Set<Long> =
         parseIds(SecureStore.getStringSet(context, KEY_SECURED))
 
+    /** Threads hidden from the main inbox without deleting any SMS. */
+    fun archivedThreadIds(context: Context): Set<Long> =
+        parseIds(SecureStore.getStringSet(context, KEY_ARCHIVED))
+
     fun isPinned(context: Context, threadId: Long): Boolean = threadId in pinnedThreadIds(context)
 
     fun isMuted(context: Context, threadId: Long): Boolean = threadId in mutedThreadIds(context)
 
     fun isSecured(context: Context, threadId: Long): Boolean = threadId in securedThreadIds(context)
+
+    fun isArchived(context: Context, threadId: Long): Boolean = threadId in archivedThreadIds(context)
+
+    /** Sets the archived flag explicitly (used by Flow rules and the conversation menu). */
+    @Synchronized
+    fun setArchived(context: Context, threadId: Long, archived: Boolean): Boolean {
+        if (threadId <= 0L) return false
+        val current = archivedThreadIds(context).toMutableSet()
+        if (archived) current.add(threadId) else current.remove(threadId)
+        SecureStore.putStringSet(context, KEY_ARCHIVED, current.map(Long::toString).toSet())
+        return archived
+    }
+
+    @Synchronized
+    fun toggleArchive(context: Context, threadId: Long): Boolean {
+        if (threadId <= 0L) return false
+        val currentlyArchived = threadId in archivedThreadIds(context)
+        return setArchived(context, threadId, !currentlyArchived)
+    }
+
+    /** Sets the muted flag explicitly (used by Flow rules and the conversation menu). */
+    @Synchronized
+    fun setMuted(context: Context, threadId: Long, muted: Boolean): Boolean {
+        if (threadId <= 0L) return false
+        val current = mutedThreadIds(context).toMutableSet()
+        if (muted) current.add(threadId) else current.remove(threadId)
+        SecureStore.putStringSet(context, KEY_MUTED, current.map(Long::toString).toSet())
+        return muted
+    }
 
     @Synchronized
     fun toggleSecure(context: Context, threadId: Long): Boolean {
@@ -78,6 +112,7 @@ object ThreadPrefs {
         SecureStore.remove(context, KEY_PINNED)
         SecureStore.remove(context, KEY_MUTED)
         SecureStore.remove(context, KEY_SECURED)
+        SecureStore.remove(context, KEY_ARCHIVED)
     }
 
     internal fun parseIds(values: Set<String>): Set<Long> =

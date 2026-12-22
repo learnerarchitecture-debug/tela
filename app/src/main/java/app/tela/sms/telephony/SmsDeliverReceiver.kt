@@ -6,6 +6,9 @@ import android.content.Intent
 import android.provider.Telephony
 import app.tela.sms.data.ShieldEngine
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.telephony.automation.CategoryOverrideStore
+import app.tela.sms.telephony.automation.ContactDndStore
+import app.tela.sms.telephony.automation.FlowEngine
 import java.util.Calendar
 
 /**
@@ -69,6 +72,24 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         }
 
         if (threadId <= 0L) return
+
+        // Flow 2.0 rules run after the SMS is saved and classified. They may archive,
+        // mute, auto-reply, relabel, delete and more. If a rule deleted the message or
+        // blocked the sender, skip the notification.
+        val deletedByRule = runCatching {
+            FlowEngine.onIncomingSms(
+                context = app,
+                threadId = threadId,
+                rowId = rowId,
+                address = address,
+                body = body,
+                category = category,
+                isContact = contactName != null,
+                contactName = contactName,
+                subscriptionId = subscriptionId,
+            )
+        }.getOrDefault(false)
+        if (deletedByRule || SenderOverrides.isBlocked(app, address)) return
         if (ThreadPrefs.isMuted(app, threadId)) return
 
         // Tela Flow quiet hours silence notifications but keep SMS saved. Trusted
@@ -79,13 +100,30 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (quietEnabled && !trusted && QuietHours.isQuiet(hour, quietStart, quietEnd)) return
 
+        // Per-contact DND window: silence this sender's notifications but keep the SMS.
+        val contactDnd = runCatching { ContactDndStore.get(app, address) }.getOrNull()
+        if (!trusted && contactDnd != null && contactDnd.enabled &&
+            QuietHours.isQuiet(hour, contactDnd.startHour, contactDnd.endHour)
+        ) {
+            return
+        }
+
+        // A Flow rule may have re-labeled the thread. Mirror the override on the
+        // notification badge, but never downgrade a FRAUD flag.
+        val overrideCategory = runCatching { CategoryOverrideStore.get(app, threadId) }.getOrNull()
+        val shownCategory = if (category == TelaCategory.FRAUD && overrideCategory != TelaCategory.FRAUD) {
+            category
+        } else {
+            overrideCategory ?: category
+        }
+
         NotificationHelper.notifyIncoming(
             context = app,
             threadId = threadId,
             address = address,
             contactName = contactName,
             body = body,
-            category = category,
+            category = shownCategory,
             hideContent = hidePreview,
             maskOtpOnLockScreen = maskOtp,
             timestamp = timestamp,

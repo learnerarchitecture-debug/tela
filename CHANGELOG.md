@@ -13,6 +13,65 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [2.0.0-alpha04] — 2026-12-22
+
+Phase 2 "Flow 2.0" automation, plus inline notification reply for people and on-device
+link previews. Real SMS read/send/receive is unchanged.
+
+### Added
+
+- **Flow 2.0 automation engine:** user-defined if/then rules evaluated on every incoming
+  SMS (while Tela is the default SMS app). Triggers cover sender substring/contact name,
+  sender type (phone number vs company header), saved-contact state, body contains
+  any/all terms, optional regex and Shield category; actions cover relabel, archive,
+  mute, block, trust, Tela Flow alert, auto-reply and delete. Per-rule cooldown; rules
+  never downgrade a Fraud flag.
+- **Templates:** save, edit and delete reusable replies in Settings → Automation and
+  insert them from the chat composer (encrypted, up to 100).
+- **Scheduled send:** composer "Send later" presets (30 min, 1 h, 3 h, 8 PM, 9 AM),
+  inexact alarm delivery via a non-exported receiver, catch-up when Tela next opens,
+  and a scheduled-messages list with cancel in Settings → Automation.
+- **Archiving:** archive/unarchive from the conversation menu; archived threads move to
+  a new Archived filter in the inbox without deleting any SMS.
+- **Per-contact DND:** choose a silence window per contact from the conversation menu
+  (trusted senders still alert), with a badge in the inbox and a list in Settings.
+- **Auto-clean by age:** auto-delete OTP, Transactions, Promotions or Spam older than
+  7/30/90 days (Personal is never touched; non-OTP categories need Shield enabled).
+- **Daily digest:** optional count-only daily notification (unread, Shield-flagged, OTPs
+  waiting) at a chosen hour, caught up on next app open.
+- **Inline reply in notifications:** the Reply box appears only for numeric phone
+  numbers with Personal messages; company headers and OTP/Transactions/Promotions/
+  Spam/Fraud messages never get one. The reply receiver re-checks the numeric address
+  and the default-SMS role before sending.
+- **Link previews:** on-device detection of http(s)://, www. and common bare domains.
+  Links are tappable and the first link shows a compact card (domain + URL) that opens
+  the default browser. No remote metadata is fetched, so no URL leaves the phone.
+- **Tests:** 26 new JVM tests (88 total) for inline-reply policy, link detection and
+  Flow 2.0 rule matching, cooldowns, auto-reply loop guards and encrypted-store JSON
+  round-trips.
+
+### Changed
+
+- `versionCode` 7 → 8, `versionName` `2.0.0-alpha03` → `2.0.0-alpha04`.
+- Templates, scheduled messages, contact DND windows, rules and rule category overrides
+  live encrypted in `SecureStore` (Android Keystore AES-256-GCM); clearing app data
+  removes them.
+- Settings Tela Flow section is followed by a new Automation section; the inbox and
+  conversation screens gained archived/DND/template/send-later surfaces.
+
+### Known limitations
+
+- Scheduled sends, digest, OTP cleanup and auto-clean use inexact Android alarms:
+  Doze or a reboot can delay them; Tela catches up when you next open the app, so work
+  can be late but not lost while the app stays installed.
+- Auto-reply is off unless enabled per rule and sends a real SMS (carrier charges may
+  apply); it waits at least 60 minutes between replies, never replies to company
+  headers, blocked senders, STOP or auto-reply text, and a failed send is not retried.
+- Rules act only on SMS delivered to Tela while it is the default SMS app; there is no
+  cloud sync of rules/templates.
+- Link cards show the domain and URL only (no remote title/image preview), and MMS
+  remains planned for Phase 3.
+
 ## [2.0.0-alpha03] — 2026-12-19
 
 Modern SMS notifications.

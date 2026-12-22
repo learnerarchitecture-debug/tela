@@ -92,8 +92,16 @@
         <receiver
             android:name=".telephony.NotificationActionReceiver"
             android:exported="false" />
+        <!-- Inline reply typed in the notification shade (phone numbers only). -->
+        <receiver
+            android:name=".telephony.NotificationReplyReceiver"
+            android:exported="false" />
         <receiver
             android:name=".telephony.OtpCleanupReceiver"
+            android:exported="false" />
+        <!-- Flow 2.0 alarms: scheduled sends and the daily digest (local only). -->
+        <receiver
+            android:name=".telephony.automation.FlowActionReceiver"
             android:exported="false" />
 
         <!-- Required default-SMS-app service for quick replies from the system UI. -->

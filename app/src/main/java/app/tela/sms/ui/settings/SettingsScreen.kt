@@ -322,6 +322,10 @@ fun SettingsScreen(
                 FlowSection(viewModel = viewModel)
             }
 
+            item(key = "automation") {
+                AutomationSection(viewModel = viewModel)
+            }
+
             item(key = "updates") {
                 Column {
                     SettingsSectionTitle("Updates & source")
@@ -573,7 +577,7 @@ private fun AppCard(smsReady: Boolean) {
 }
 
 @Composable
-private fun SettingsSectionTitle(text: String) {
+internal fun SettingsSectionTitle(text: String) {
     Text(
         text = text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
@@ -966,7 +970,7 @@ private fun FlowSection(viewModel: TelaViewModel) {
 }
 
 @Composable
-private fun HourStepperRow(
+internal fun HourStepperRow(
     label: String,
     hour: Int,
     onDecrease: () -> Unit,
@@ -994,7 +998,7 @@ private fun HourStepperRow(
 }
 
 @Composable
-private fun SettingChip(
+internal fun SettingChip(
     label: String,
     selected: Boolean,
     enabled: Boolean = true,

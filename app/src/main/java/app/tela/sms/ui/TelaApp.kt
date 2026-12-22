@@ -174,6 +174,20 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     isSecured = viewModel.isConversationSecured(conversation),
                     onToggleSecure = { viewModel.toggleSecureConversation(conversation.id) },
                     onOtpCopied = { viewModel.protectClipboardOtp() },
+                    isArchived = viewModel.isConversationArchived(conversation),
+                    onToggleArchive = { viewModel.toggleArchiveConversation(conversation.id) },
+                    contactDnd = viewModel.contactDnd(conversation.address),
+                    onSaveContactDnd = { dnd -> viewModel.setContactDnd(conversation.address, dnd) },
+                    templates = viewModel.templates,
+                    scheduledCount = viewModel.pendingScheduledCountFor(conversation.address),
+                    onSchedule = { body, atEpochMs ->
+                        viewModel.scheduleMessage(
+                            address = conversation.address,
+                            body = body,
+                            atEpochMs = atEpochMs,
+                            subscriptionId = conversation.subscriptionId,
+                        )
+                    },
                 )
             }
         } else {
