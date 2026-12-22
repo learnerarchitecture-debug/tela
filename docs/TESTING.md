@@ -24,6 +24,11 @@ What is covered:
 - **IndiaSignalsTest** — link-risk analysis (shortened, raw IP, punycode, risky TLD,
   HTTP, APK), DLT header parsing with brand hints, SMS encoder math (GSM-7 vs Unicode,
   multipart boundaries) and quiet-hours ranges.
+- **LinkShieldTest** — offline link checker verdicts: phishing (shortener + KYC, raw IP,
+  punycode, brand impersonation, `.apk`/`.exe`, `@` disguise), spam (shortener, risky TLD,
+  promo/prize wording), genuine links (clean HTTPS, HTTP caution, official domains,
+  subdomains and listed official short links), brand-substring false-positive guard and
+  `LinkDetector` integration.
 - **SecurityHelpersTest** — PIN hashing/verification, backup passphrase crypto
   (round-trip, wrong passphrase, tamper detection), backup format v2 + legacy decode,
   backup envelope parsing, draft/thread-preference helpers.
@@ -133,6 +138,32 @@ sideload dialog.
       the system notification/dialer sends through Tela.
 - [ ] Attachment tap explains that MMS is not supported; an incoming MMS triggers only
       the honest MMS-not-supported notification (no download).
+
+### Tela Shield link checker (`2.0.0-alpha06`)
+
+Send these samples to Tela from another phone or a test number and confirm:
+
+- [ ] An incoming link card shows the compact **Tela Shield: …** verdict, and tapping
+      either the card or the underlined link in the bubble opens the warning dialog
+      instead of the browser.
+- [ ] `Update KYC now: http://bit.ly/kyc-update-24x7` shows **Phishing warning / Likely
+      phishing** with reasons (shortened link, unencrypted link, KYC wording) and **Stay
+      safe** / **Open anyway**. **Stay safe** closes the dialog without opening the browser;
+      **Open anyway** opens the browser.
+- [ ] `Offer at https://mega-deal.xyz/today` shows **Spam warning / Looks like spam** with
+      **Cancel** / **Open anyway**.
+- [ ] `Read more at https://example.com/help` shows **Link looks genuine / Looks genuine**
+      with the offline disclaimer and **Cancel** / **Open link**; **Open link** opens the
+      browser.
+- [ ] A real official domain such as `https://sbi.co.in/...` or
+      `https://www.hdfcbank.com/...` shows **Looks genuine** with the "Official … domain"
+      reason even if the message contains KYC wording. A listed official short link (for
+      example `https://amzn.to/...`) is also recognised as official.
+- [ ] Links in messages you sent yourself open in the browser directly with no warning.
+- [ ] With airplane mode / no network, the check still works and the dialog says it was
+      checked offline without opening the website.
+- [ ] **Honesty:** a genuine verdict never claims the site is guaranteed safe, and no link
+      tap in an incoming message fetches or opens the URL before the user confirms.
 
 ### Shield tab, adaptive learning and Settings
 

@@ -69,6 +69,7 @@ app.tela.sms
 │   ├── ShieldEngine.kt          on-device classifier (rules + adaptive profile) + explanation signals
 │   ├── AdaptiveShield.kt        bounded sender/token learning profile (encode/decode, feedback)
 │   ├── LinkRiskAnalyzer.kt      shortened/raw-IP/punycode/TLD/APK link risk scoring
+│   ├── LinkShield.kt            offline phishing/spam/genuine link checker for pre-open warnings
 │   ├── DltHeader.kt             DLT header parsing, entity codes and brand hints
 │   └── SmsEncoder.kt            GSM-7 vs Unicode encoding analysis and parts/segment math
 ├── security/
@@ -160,6 +161,14 @@ app.tela.sms
   `AdaptiveShieldProfile` (bounded sender/token bias learned from user feedback). It is
   covered by JVM unit tests, along with adaptive-profile encode/decode and feedback
   effects, formatting, sender-key normalization and the delivery tracker.
+- Link checking is a pure-JVM offline pass in `LinkShield.check(url, body)`. It inspects
+  only the link text and message wording (structural signals, a bundled official-brand
+  allowlist, risky TLDs/shorteners, sensitive/promo tokens and scam phrasing); it never
+  fetches, resolves or opens the URL. `ConversationScreen` intercepts taps on links in
+  incoming messages (both link annotations and the link card), shows a verdict dialog with
+  reasons and opens the browser only after the user taps **Open link** / **Open anyway**.
+  Outgoing message links open directly. Link cards show a compact `Tela Shield: <verdict>`
+  badge.
 - App lock state (`appLockEnabled`, `isLocked`, `autoLockMinutes`) lives in the
   ViewModel; `AppLockStore` keeps only the salted PBKDF2 PIN hash in `SecureStore`. The
   root composition swaps in `AppLockScreen` while locked and toggles `FLAG_SECURE` /
@@ -197,6 +206,7 @@ See [UPDATES.md](UPDATES.md) for the full flow and security notes, and
 | App lock | PIN + optional device screen lock, lockout, auto-lock, `FLAG_SECURE` | Biometric (fingerprint/face) unlock via `androidx.biometric` |
 | Storage encryption | `SecureStore` AES-256-GCM for app data; encrypted `.tela` backups; legacy plaintext removed | Backup export/import across devices |
 | Classifier | `ShieldEngine` rules + bounded adaptive profile (explainable, local) | Same API backed by a compact trained on-device ML model |
+| Link previews / checker | On-device URL cards; incoming links get an offline `LinkShield` verdict and warning dialog before opening; no remote metadata fetch | Cloud blocklist or URL reputation (intentionally excluded; optional offline model in future) |
 | Updates | Implemented with neutral UI wording and 6h resume recheck | Maintained; optional certificate pinning |
 
 ## Testing strategy
@@ -204,8 +214,9 @@ See [UPDATES.md](UPDATES.md) for the full flow and security notes, and
 - **JVM unit tests** (`testDebugUnitTest`): Shield classification rules and adaptive
   learning effects, updater version comparison/release parsing, sender-key
   normalization, SMS time formatting, multipart delivery-state transitions and
-  persistent delivery-report codec, link/DLT signal parsing, SMS encoder math, quiet
-  hours, PIN hashing, and backup crypto/format/codec round-trips.
+  persistent delivery-report codec, link/DLT signal parsing, offline link-checker
+  verdicts and official-domain trust, SMS encoder math, quiet hours, PIN hashing, and
+  backup crypto/format/codec round-trips.
 - **Lint** (`lintDebug`): Android manifest, resources, permission/API checks, accessibility.
 - **Manual device checks** (`docs/TESTING.md`): real default-SMS role, permissions, inbox,
   sending, incoming SMS/notifications, Clean Slate and the updater install flow with a

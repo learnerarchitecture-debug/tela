@@ -13,6 +13,60 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [2.0.0-alpha06] — 2026-12-22
+
+Tela Shield link checker. Before a link in an incoming SMS opens, Tela Shield checks it
+offline and warns you with a plain-English verdict: **Likely phishing**, **Looks like spam**
+or **Looks genuine**. Real SMS read/send/receive is unchanged.
+
+### Added
+
+- **Pre-open link checker (`LinkShield`):** every link in an incoming SMS is checked
+  on-device before the browser opens — both tappable links in the bubble and the link card.
+  Outgoing messages you sent yourself open directly.
+- **Three verdicts:** **Likely phishing**, **Looks like spam**, **Looks genuine**, each with
+  a score, plain-English reasons and an honest warning message. Phishing verdicts also
+  remind you never to share OTP, PIN, CVV or UPI PIN.
+- **Warning dialog before opening:** shows the destination domain and full URL, why Tela
+  Shield says this, and lets you **Stay safe** / **Open anyway** (or **Cancel** /
+  **Open link** for genuine links).
+- **Inline Shield badge** on incoming link cards: `Tela Shield: Likely phishing`,
+  `Tela Shield: Looks like spam` or `Tela Shield: Looks genuine`.
+- **Offline phishing heuristics:** brand impersonation against an official-domain list
+  (SBI, HDFC, ICICI, Axis, Kotak, PNB, Paytm, PhonePe, Google Pay, Amazon, Flipkart,
+  Myntra, Netflix, IRCTC, Income Tax, UIDAI, NPCI, Airtel, Jio, WhatsApp, YouTube and
+  more), raw IP hosts, punycode lookalikes, `@` user-info disguise, `.apk`/`.exe` download
+  links, unusual ports, unencrypted `http`, sensitive URL words (kyc, login, verify, otp,
+  update, account…) and scam wording in the message (KYC, share OTP, UPI PIN, digital
+  arrest, refund, lottery…).
+- **Offline spam heuristics:** link shorteners, risky domain endings (`.xyz`, `.top`,
+  `.click`, `.shop`…), promotional URL words and prize/offer language in the message.
+- **Official-domain trust:** official bank/company domains (including their subdomains and
+  official short links such as `amzn.to`) are recognised as **Looks genuine** with the
+  reason "Official … domain", so KYC/bank wording from a real domain is not mislabelled.
+- **Tests:** 15 new JVM unit tests (119 total) for phishing, spam, genuine and official
+  domain verdicts, scoring, threshold behaviour and `LinkDetector` integration.
+
+### Changed
+
+- `versionCode` 9 → 10, `versionName` `2.0.0-alpha05` → `2.0.0-alpha06`.
+- On incoming link cards, the hint now says links are checked and opened after you tap.
+- `alpha06` is a focused security increment ahead of Phase 3: Phase 3 (MMS + core) moved to
+  `2.0.0-alpha07` and Phase 4 (AI Shield + Ledger) to `2.0.0-alpha08`. Added
+  `docs/V3_ROADMAP.md` with v3.0 feature suggestions.
+
+### Honest limits
+
+- The link check is **offline heuristics on the link text and message wording** — it does
+  not open, resolve or fetch the website and has no cloud blocklist, so it cannot guarantee
+  a site is safe. A genuine verdict means no strong phishing/spam signals were found.
+- Shortened links cannot be resolved offline; they are treated as spam/caution (or phishing
+  when combined with scam wording), and official short domains are recognised only for
+  brands in the bundled list.
+- Brand impersonation only covers brands in the bundled list and can still be fooled by
+  new phishing domains; never enter OTP, PIN, CVV or UPI PIN from a link.
+- There is no link-safety warning on outgoing messages you sent yourself.
+
 ## [2.0.0-alpha05] — 2026-12-22
 
 Persistent SMS delivery status. Every message you send now shows whether it reached the

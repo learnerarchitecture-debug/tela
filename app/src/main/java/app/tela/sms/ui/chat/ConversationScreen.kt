@@ -100,7 +100,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.DeliveryState
+import app.tela.sms.data.DetectedLink
 import app.tela.sms.data.LinkDetector
+import app.tela.sms.data.LinkSafetyReport
+import app.tela.sms.data.LinkShield
+import app.tela.sms.data.LinkVerdict
 import app.tela.sms.data.Message
 import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
@@ -111,6 +115,7 @@ import app.tela.sms.telephony.automation.ContactDnd
 import app.tela.sms.telephony.automation.MessageTemplate
 import app.tela.sms.ui.components.CategoryBadge
 import app.tela.sms.ui.components.TelaAvatar
+import app.tela.sms.ui.theme.CategoryTone
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
 import app.tela.sms.ui.theme.categoryTone
 import kotlinx.coroutines.launch
@@ -598,10 +603,12 @@ private fun MessageBubble(
         }
     }
 
-    // Links are detected on-device (no network fetch): each URL is highlighted and
-    // tappable, and the first link gets a compact card that opens the default browser.
+    // Links are detected on-device (no network fetch). Incoming links pass through
+    // Tela Shield's offline link checker before opening: the user sees a phishing,
+    // spam or genuine verdict with reasons and can cancel or open anyway.
     val links = remember(message.body) { LinkDetector.findAll(message.body) }
     val uriHandler = LocalUriHandler.current
+    var pendingLink by remember(message.id) { mutableStateOf<DetectedLink?>(null) }
     val linkColor = if (outgoing) scheme.onPrimary else scheme.primary
     val linkStyles = remember(linkColor) {
         TextLinkStyles(
@@ -612,10 +619,15 @@ private fun MessageBubble(
             ),
         )
     }
-    val linkListener = remember(uriHandler) {
+    val linkListener = remember(links, outgoing, uriHandler) {
         LinkInteractionListener { link ->
             if (link is LinkAnnotation.Url) {
-                runCatching { uriHandler.openUri(link.url) }
+                val detected = links.firstOrNull { it.url == link.url }
+                if (!outgoing && detected != null) {
+                    pendingLink = detected
+                } else {
+                    runCatching { uriHandler.openUri(link.url) }
+                }
             }
         }
     }
@@ -642,6 +654,9 @@ private fun MessageBubble(
         }
     }
     val primaryLink = links.firstOrNull()
+    val primaryReport = remember(primaryLink?.url, message.body, outgoing) {
+        if (!outgoing && primaryLink != null) LinkShield.check(primaryLink.url, message.body) else null
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -668,7 +683,13 @@ private fun MessageBubble(
                     if (primaryLink != null) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Surface(
-                            onClick = { runCatching { uriHandler.openUri(primaryLink.url) } },
+                            onClick = {
+                                if (!outgoing) {
+                                    pendingLink = primaryLink
+                                } else {
+                                    runCatching { uriHandler.openUri(primaryLink.url) }
+                                }
+                            },
                             shape = RoundedCornerShape(14.dp),
                             color = if (outgoing) {
                                 scheme.onPrimary.copy(alpha = 0.14f)
@@ -716,10 +737,31 @@ private fun MessageBubble(
                         if (links.size > 1) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "${links.size} links • tap any link or this card to open your browser",
+                                text = "${links.size} links • tap any link or this card to check and open it",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = contentColor.copy(alpha = 0.72f),
                             )
+                        }
+                        if (!outgoing && primaryReport != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val tone = linkVerdictTone(primaryReport.verdict)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = linkVerdictIcon(primaryReport.verdict),
+                                    contentDescription = null,
+                                    tint = tone.content,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "Tela Shield: ${primaryReport.verdict.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tone.content,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
 
@@ -766,6 +808,180 @@ private fun MessageBubble(
             }
         }
     }
+
+    val selectedLink = pendingLink
+    if (!outgoing && selectedLink != null) {
+        val report = remember(selectedLink.url, message.body) {
+            LinkShield.check(selectedLink.url, message.body)
+        }
+        LinkShieldDialog(
+            link = selectedLink,
+            report = report,
+            onDismiss = { pendingLink = null },
+            onOpen = {
+                pendingLink = null
+                runCatching { uriHandler.openUri(selectedLink.url) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun linkVerdictTone(verdict: LinkVerdict): CategoryTone {
+    val dark = LocalTelaDarkTheme.current
+    return when (verdict) {
+        LinkVerdict.PHISHING -> categoryTone(TelaCategory.FRAUD, dark)
+        LinkVerdict.SPAM -> categoryTone(TelaCategory.SPAM, dark)
+        LinkVerdict.GENUINE -> categoryTone(TelaCategory.OTP, dark)
+    }
+}
+
+private fun linkVerdictIcon(verdict: LinkVerdict): ImageVector = when (verdict) {
+    LinkVerdict.PHISHING -> Icons.Rounded.ErrorOutline
+    LinkVerdict.SPAM -> Icons.Rounded.Warning
+    LinkVerdict.GENUINE -> Icons.Rounded.Check
+}
+
+@Composable
+private fun LinkShieldDialog(
+    link: DetectedLink,
+    report: LinkSafetyReport,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tone = linkVerdictTone(report.verdict)
+    val title = when (report.verdict) {
+        LinkVerdict.PHISHING -> "Phishing warning"
+        LinkVerdict.SPAM -> "Spam warning"
+        LinkVerdict.GENUINE -> "Link looks genuine"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = linkVerdictIcon(report.verdict),
+                    contentDescription = null,
+                    tint = tone.content,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(title)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tone.container,
+                    contentColor = tone.content,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Tela Shield: ${report.verdict.label}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = report.warning,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Text(
+                    text = "Destination",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = scheme.surfaceVariant,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = link.domain,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = report.url,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (report.reasons.isNotEmpty()) {
+                    Text(
+                        text = "Why Tela Shield says this",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    report.reasons.forEach { reason ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "•",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tone.content,
+                            )
+                            Text(
+                                text = reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurface,
+                            )
+                        }
+                    }
+                }
+                if (report.verdict == LinkVerdict.PHISHING) {
+                    Text(
+                        text = "Never share OTP, PIN, CVV or UPI PIN. Real banks and companies do not ask for them over SMS or links.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.error,
+                    )
+                }
+                Text(
+                    text = "Checked offline on your phone without opening the website. No check can guarantee a site is safe.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOpen) {
+                Text(
+                    text = if (report.verdict == LinkVerdict.GENUINE) "Open link" else "Open anyway",
+                    color = if (report.verdict == LinkVerdict.PHISHING) scheme.error else scheme.primary,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (report.verdict == LinkVerdict.PHISHING) "Stay safe" else "Cancel")
+            }
+        },
+    )
 }
 
 /**

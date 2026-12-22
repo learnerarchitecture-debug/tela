@@ -30,6 +30,10 @@ Status legend: ✅ done · 🟡 partial / alpha · 🔴 planned
 - ✅ Delivery status persisted encrypted across restarts (`v2.0.0-alpha05`): Sending…,
   Sent · awaiting delivery report, Delivered · time, Not delivered with reason + Resend,
   Not sent with reason + Retry. Read receipts are **not possible** for standard SMS
+- ✅ Offline link checker (Tela Shield, `v2.0.0-alpha06`): links in incoming SMS are
+  checked on-device before opening (Likely phishing / Looks like spam / Looks genuine)
+  with reasons, an inline verdict badge and a warning dialog; never fetches the site and
+  has no cloud blocklist
 - ✅ Default-SMS-app manifest components: `SMS_DELIVER` receiver, `WAP_PUSH_DELIVER`
   receiver, `RESPOND_VIA_MESSAGE` service and `sms:`/`smsto:`/`mms:`/`mmsto:` handlers
 - ✅ Incoming SMS inserted into the Telephony provider; incoming notifications with

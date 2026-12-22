@@ -7,7 +7,8 @@ security, and introducing on-device AI and a unique India feature.
 **Versioning:** v2.0 ships as `2.0.0-alphaNN` across phases, then `2.0.0` stable. Same release
 signing key as 0.3.x, so in-place auto-update works from 0.3.0 onward. Shipped slots so far:
 `alpha01`–`alpha02` Phase 1, `alpha03` MessagingStyle notifications + inline reply/link
-previews foundation, `alpha04` Phase 2 Flow 2.0, `alpha05` persistent delivery status.
+previews foundation, `alpha04` Phase 2 Flow 2.0, `alpha05` persistent delivery status,
+`alpha06` Tela Shield link checker. Phase 3 is slotted as `alpha07` and Phase 4 as `alpha08`.
 
 **Effort tags:** S = days · M = 1–2 weeks · L = 3–6 weeks · XL = weeks+.
 
@@ -95,7 +96,28 @@ broadcast until the app is opened again. `alpha05` shifted later phases down one
 
 ---
 
-## Phase 3 — `2.0.0-alpha06`: MMS + Messaging Core
+## Increment — `2.0.0-alpha06`: Tela Shield Link Checker (COMPLETE)
+
+A focused security increment that landed before Phase 3:
+
+| Feature | What it does | Status |
+|---|---|---|
+| Pre-open link check | Before a link in an incoming SMS opens, `LinkShield` checks it offline and shows Likely phishing / Looks like spam / Looks genuine with a score, plain-English reasons and a warning dialog (Stay safe / Open anyway) | ✅ `2.0.0-alpha06` |
+| Inline link badge | Incoming link cards show `Tela Shield: <verdict>` before tapping; links in messages you sent open directly | ✅ `2.0.0-alpha06` |
+| Phishing heuristics | Official-brand allowlist impersonation, raw IP host, punycode lookalike, `@` user-info disguise, `.apk`/`.exe` downloads, unusual port, unencrypted `http://`, sensitive URL words and scam wording in the message | ✅ `2.0.0-alpha06` |
+| Spam heuristics | Link shorteners, risky domain endings, promotional URL words and prize/offer wording | ✅ `2.0.0-alpha06` |
+| Official-domain trust | Official bank/company domains, subdomains and listed official short links (for example `amzn.to`) stay "Looks genuine" with an "Official … domain" reason | ✅ `2.0.0-alpha06` |
+
+**Honest limitations:** the check is offline text analysis of the link and message wording —
+it never opens, resolves or fetches the website and has no cloud blocklist, so "Looks
+genuine" means no strong phishing or spam signals were found, not a guarantee. Shortened
+links cannot be resolved offline and are treated as spam/caution (or phishing when combined
+with scam wording). Brand coverage is limited to the bundled list. Outgoing messages are not
+checked. `alpha06` shifted Phase 3 and Phase 4 down one slot to `alpha07` and `alpha08`.
+
+---
+
+## Phase 3 — `2.0.0-alpha07`: MMS + Messaging Core
 
 > **Detailed implementation spec:** [V2_PHASE3_MMS_CORE.md](V2_PHASE3_MMS_CORE.md)
 > — MMS receive/view/send architecture, carrier-config handling, contact cards, per-contact SIM
@@ -115,7 +137,7 @@ offline; no regression to SMS; tests green.
 
 ---
 
-## Phase 4 — `2.0.0-alpha07`: AI Shield + Tela Ledger
+## Phase 4 — `2.0.0-alpha08`: AI Shield + Tela Ledger
 
 The AI and unique-India story. Builds on `ShieldEngine`, `AdaptiveShield`, `LinkRiskAnalyzer`.
 
