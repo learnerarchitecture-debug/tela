@@ -5,7 +5,9 @@ no telemetry, no ads — while closing the biggest gaps (MMS), adding real autom
 security, and introducing on-device AI and a unique India feature.
 
 **Versioning:** v2.0 ships as `2.0.0-alphaNN` across phases, then `2.0.0` stable. Same release
-signing key as 0.3.x, so in-place auto-update works from 0.3.0 onward.
+signing key as 0.3.x, so in-place auto-update works from 0.3.0 onward. Shipped slots so far:
+`alpha01`–`alpha02` Phase 1, `alpha03` MessagingStyle notifications + inline reply/link
+previews foundation, `alpha04` Phase 2 Flow 2.0, `alpha05` persistent delivery status.
 
 **Effort tags:** S = days · M = 1–2 weeks · L = 3–6 weeks · XL = weeks+.
 
@@ -75,7 +77,25 @@ the default SMS app; no cloud sync; link previews are on-device URL cards only.
 
 ---
 
-## Phase 3 — `2.0.0-alpha05`: MMS + Messaging Core
+## Increment — `2.0.0-alpha05`: Persistent SMS Delivery Status (COMPLETE)
+
+A focused messaging upgrade that landed before Phase 3:
+
+| Feature | What it does | Status |
+|---|---|---|
+| Plain-language delivery labels | Outgoing bubbles show Sending…, Sent · awaiting delivery report, Delivered · time, Not delivered (reason + Resend) or Not sent (reason + Retry) | ✅ `2.0.0-alpha05` |
+| Encrypted persistence | Sent/delivery reports stored per SMS row in `SecureStore` (`delivery_reports_v1`, max 500 newest) so status survives process death, restarts and reboots; pruned with deleted messages | ✅ `2.0.0-alpha05` |
+| Multipart + reason mapping | Every part must be sent and carrier-confirmed; error/TP-Status codes map to plain English | ✅ `2.0.0-alpha05` |
+| Read receipts | **Not possible for standard SMS** — no read-receipt protocol exists; never faked | 🔴 N/A (SMS limit) |
+
+**Honest limitations:** delivery confirmation depends on the carrier returning a delivery
+report; otherwise the message stays "Sent · awaiting delivery report". Older outgoing messages
+sent before tracking (or by another app) show "Sent". Force-stopping Tela blocks its delivery
+broadcast until the app is opened again. `alpha05` shifted later phases down one slot.
+
+---
+
+## Phase 3 — `2.0.0-alpha06`: MMS + Messaging Core
 
 > **Detailed implementation spec:** [V2_PHASE3_MMS_CORE.md](V2_PHASE3_MMS_CORE.md)
 > — MMS receive/view/send architecture, carrier-config handling, contact cards, per-contact SIM
@@ -95,7 +115,7 @@ offline; no regression to SMS; tests green.
 
 ---
 
-## Phase 4 — `2.0.0-alpha06`: AI Shield + Tela Ledger
+## Phase 4 — `2.0.0-alpha07`: AI Shield + Tela Ledger
 
 The AI and unique-India story. Builds on `ShieldEngine`, `AdaptiveShield`, `LinkRiskAnalyzer`.
 

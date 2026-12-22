@@ -90,9 +90,11 @@ app.tela.sms
 │   ├── ShieldLearning.kt        encrypted adaptive-profile persistence + stats
 │   ├── FlowAutomation.kt        OTP deletion alarms and app-open catch-up cleanup
 │   ├── QuietHours.kt            quiet-hours logic (overnight ranges) + hour formatting
-│   ├── SmsDeliveryTracker.kt    in-process multipart sent/delivery state
+│   ├── DeliveryReports.kt       pure delivery state machine, reason mapping and JSON codec
+│   ├── DeliveryReportStore.kt   encrypted per-row delivery persistence (SecureStore)
+│   ├── SmsDeliveryTracker.kt    in-process multipart sent/delivery state (+ hydration)
 │   ├── SmsDeliverReceiver.kt    SMS_DELIVER: insert incoming SMS, notify, trigger refresh
-│   ├── SmsStatusReceiver.kt     sent/delivery report PendingIntent receiver
+│   ├── SmsStatusReceiver.kt     sent/delivery report receiver; persists encrypted status
 │   ├── MmsWapPushReceiver.kt    WAP_PUSH_DELIVER: honest MMS-not-supported notification
 │   ├── NotificationActionReceiver.kt  Mark read / Delete / Not spam quick actions
 │   ├── OtpCleanupReceiver.kt    deletes an OTP row after the Flow interval
@@ -138,10 +140,13 @@ app.tela.sms
   announced with a notification that respects the hide-preview and OTP lock-screen
   masking preferences.
 - Outgoing SMS is first inserted into `content://sms` as `OUTBOX`, then handed to
-  `SmsManager` with explicit `SmsStatusReceiver` `PendingIntent`s. The receiver updates
-  the provider row to `SENT`/`FAILED` and `SmsDeliveryTracker` records multipart sent and
-  delivery receipts for the current process. `sendSms` never sends without the default
-  SMS role and core permissions.
+  `SmsManager` with explicit `SmsStatusReceiver` `PendingIntent`s. `SmsDeliveryTracker`
+  tracks each part in memory, the receiver updates the provider row to `SENT`/`FAILED`
+  and persists the encrypted `DeliveryInfo` (SENDING/SENT/DELIVERED/NOT_DELIVERED/FAILED,
+  reason, timestamps) through `DeliveryReportStore`; a manifest-registered receiver can
+  cold-start the process to record a late delivery report. `loadConversations` hydrates
+  the tracker from `SecureStore` and prunes records whose provider row was deleted.
+  `sendSms` never sends without the default SMS role and core permissions.
 - Clean Slate deletes rows from `content://sms` (and attempts `content://mms`) for the
   chosen scope: all conversations, OTP-only, spam/fraud/promotions-only, or full app
   reset. When backup-first is chosen, an AES-256-GCM encrypted `.tela` envelope is
@@ -185,7 +190,7 @@ See [UPDATES.md](UPDATES.md) for the full flow and security notes, and
 | Area | Current implementation | Planned |
 | --- | --- | --- |
 | SMS/MMS data | `TelephonyRepository` reads/writes `content://sms`; Clean Slate also clears `content://mms` | Full MMS read/store/download/view pipeline |
-| Sending | `SmsManager` real send, multipart, SIM selection, retry failed | Persisted delivery-report state across restarts |
+| Sending | `SmsManager` real send, multipart, SIM selection, retry failed, persisted delivery status (Sending / Sent / Delivered / Not delivered) across restarts | Read receipts (not possible for standard SMS) |
 | Incoming SMS | `SMS_DELIVER` receiver, provider insert, notifications, quick actions | MMS WAP push decoding/download |
 | Default SMS role | `RoleManager.ROLE_SMS` / `ACTION_CHANGE_DEFAULT` setup card and permission flow | — |
 | Block/trust | Encrypted `SenderOverrides`; blocked SMS dropped on arrival; Manage senders UI | System-level integration |
@@ -198,9 +203,9 @@ See [UPDATES.md](UPDATES.md) for the full flow and security notes, and
 
 - **JVM unit tests** (`testDebugUnitTest`): Shield classification rules and adaptive
   learning effects, updater version comparison/release parsing, sender-key
-  normalization, SMS time formatting, multipart delivery-state transitions, link/DLT
-  signal parsing, SMS encoder math, quiet hours, PIN hashing, and backup
-  crypto/format/codec round-trips.
+  normalization, SMS time formatting, multipart delivery-state transitions and
+  persistent delivery-report codec, link/DLT signal parsing, SMS encoder math, quiet
+  hours, PIN hashing, and backup crypto/format/codec round-trips.
 - **Lint** (`lintDebug`): Android manifest, resources, permission/API checks, accessibility.
 - **Manual device checks** (`docs/TESTING.md`): real default-SMS role, permissions, inbox,
   sending, incoming SMS/notifications, Clean Slate and the updater install flow with a

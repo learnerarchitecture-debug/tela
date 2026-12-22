@@ -148,6 +148,9 @@ object TelephonyRepository {
                 rows.add(SmsRow(rowId, threadId, address, body, date, read, type, subId))
             }
         }
+        // Restore persisted delivery receipts for this process, and drop records whose
+        // SMS row no longer exists in the provider.
+        syncDeliveryRecords(context, rows.mapTo(HashSet()) { it.id })
         if (rows.isEmpty()) return emptyList()
 
         val grouped = LinkedHashMap<Long, MutableList<SmsRow>>()
@@ -237,14 +240,32 @@ object TelephonyRepository {
                 if (verdict.isFlagged) flagReason = verdict.reasons.joinToString(" • ")
             }
         }
+        val delivery = if (outgoing) SmsDeliveryTracker.infoFor(row.id) else null
+        val providerState = when (row.type) {
+            TYPE_OUTBOX, TYPE_QUEUED -> DeliveryState.SENDING
+            TYPE_FAILED -> DeliveryState.FAILED
+            else -> DeliveryState.SENT
+        }
         val status = if (!outgoing) {
             DeliveryState.SENT
         } else {
-            SmsDeliveryTracker.stateFor(row.id) ?: when (row.type) {
-                TYPE_OUTBOX, TYPE_QUEUED -> DeliveryState.SENDING
-                TYPE_FAILED -> DeliveryState.FAILED
-                else -> DeliveryState.SENT
+            when {
+                delivery == null -> providerState
+                // The provider says the radio accepted it, but the terminal receipt was
+                // lost (for example the process was killed mid-send): show Sent, not Sending.
+                delivery.state == DeliveryState.SENDING && providerState != DeliveryState.SENDING ->
+                    providerState
+                else -> delivery.state
             }
+        }
+        val statusReason = if (outgoing) {
+            when (status) {
+                DeliveryState.FAILED -> delivery?.reason ?: "The phone could not send this SMS."
+                DeliveryState.NOT_DELIVERED -> delivery?.reason ?: "Carrier reported not delivered."
+                else -> null
+            }
+        } else {
+            null
         }
         return Message(
             id = "sms-${row.id}",
@@ -257,7 +278,31 @@ object TelephonyRepository {
             isUnread = !outgoing && !row.read,
             timestamp = row.date,
             threadId = row.threadId,
+            statusReason = statusReason,
+            deliveredAt = if (status == DeliveryState.DELIVERED) delivery?.deliveredAt else null,
+            deliveryTracked = outgoing && delivery != null,
         )
+    }
+
+    private fun syncDeliveryRecords(context: Context, existingRowIds: Set<Long>) {
+        runCatching {
+            val app = context.applicationContext
+            val stored = DeliveryReportStore.all(app)
+            if (stored.isEmpty()) return@runCatching
+            SmsDeliveryTracker.hydrate(stored)
+            val stale = stored.keys.filter { it !in existingRowIds }
+            if (stale.isNotEmpty()) {
+                stale.forEach(SmsDeliveryTracker::clearRow)
+                DeliveryReportStore.remove(app, stale)
+            }
+        }
+    }
+
+    private fun clearDeliveryRecords(context: Context, rowIds: Collection<Long>) {
+        val ids = rowIds.filter { it > 0L }.distinct()
+        if (ids.isEmpty()) return
+        ids.forEach(SmsDeliveryTracker::clearRow)
+        runCatching { DeliveryReportStore.remove(context.applicationContext, ids) }
     }
 
     /** Inserts one incoming SMS into the provider as the default SMS app. */
@@ -317,6 +362,7 @@ object TelephonyRepository {
             put(COLUMN_ADDRESS, address)
             put(COLUMN_BODY, body)
             put(COLUMN_DATE, now)
+            put(COLUMN_DATE_SENT, now)
             put(COLUMN_READ, 1)
             put(COLUMN_SEEN, 1)
             put(COLUMN_TYPE, TYPE_OUTBOX)
@@ -328,7 +374,10 @@ object TelephonyRepository {
             ?: throw IllegalStateException("Could not save the outgoing SMS.")
         val rowId = uri.lastPathSegment?.toLongOrNull()
             ?: throw IllegalStateException("Could not save the outgoing SMS.")
-        SmsDeliveryTracker.register(rowId, parts.size)
+        SmsDeliveryTracker.register(rowId, parts.size, now)
+        runCatching {
+            SmsDeliveryTracker.infoFor(rowId)?.let { DeliveryReportStore.put(app, rowId, it) }
+        }
 
         try {
             if (parts.size == 1) {
@@ -349,7 +398,10 @@ object TelephonyRepository {
                 manager.sendMultipartTextMessage(address, null, parts, sentIntents, deliveryIntents)
             }
         } catch (error: Exception) {
-            SmsDeliveryTracker.markFailed(rowId)
+            SmsDeliveryTracker.markFailed(rowId, "The phone could not send this SMS.", now)
+            runCatching {
+                SmsDeliveryTracker.infoFor(rowId)?.let { DeliveryReportStore.put(app, rowId, it) }
+            }
             markRowFailed(app, rowId)
             throw IllegalStateException(error.message ?: "The phone could not send this SMS.", error)
         }
@@ -426,18 +478,35 @@ object TelephonyRepository {
         )
     }
 
-    fun deleteThread(context: Context, threadId: Long): Int =
-        context.applicationContext.contentResolver.delete(
+    fun deleteThread(context: Context, threadId: Long): Int {
+        val app = context.applicationContext
+        val rowIds = mutableListOf<Long>()
+        runCatching {
+            app.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(COLUMN_ID),
+                "$COLUMN_THREAD_ID = ?",
+                arrayOf(threadId.toString()),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) rowIds += cursor.getLong(0)
+            }
+        }
+        val deleted = app.contentResolver.delete(
             Telephony.Sms.CONTENT_URI,
             "$COLUMN_THREAD_ID = ?",
             arrayOf(threadId.toString()),
         )
+        clearDeliveryRecords(app, rowIds)
+        return deleted
+    }
 
     /** Deletes one SMS row (used by notification actions and OTP auto-delete). */
     fun deleteMessage(context: Context, rowId: Long): Int {
         if (rowId <= 0L) return 0
-        SmsDeliveryTracker.clearRow(rowId)
-        return context.applicationContext.contentResolver.delete(
+        val app = context.applicationContext
+        clearDeliveryRecords(app, listOf(rowId))
+        return app.contentResolver.delete(
             Telephony.Sms.CONTENT_URI,
             "$COLUMN_ID = ?",
             arrayOf(rowId.toString()),
@@ -448,8 +517,9 @@ object TelephonyRepository {
     fun deleteMessages(context: Context, rowIds: Collection<Long>): Int {
         val ids = rowIds.filter { it > 0L }.distinct()
         if (ids.isEmpty()) return 0
-        val resolver = context.applicationContext.contentResolver
-        ids.forEach(SmsDeliveryTracker::clearRow)
+        val app = context.applicationContext
+        val resolver = app.contentResolver
+        clearDeliveryRecords(app, ids)
         var deleted = 0
         ids.chunked(500).forEach { chunk ->
             val placeholders = chunk.joinToString(",") { "?" }
@@ -618,10 +688,12 @@ object TelephonyRepository {
 
     /** Clean Slate: permanently removes all SMS and MMS rows from the Telephony store. */
     fun deleteAllMessages(context: Context): Int {
-        val resolver = context.applicationContext.contentResolver
+        val app = context.applicationContext
+        val resolver = app.contentResolver
         val smsDeleted = resolver.delete(Telephony.Sms.CONTENT_URI, null, null)
         runCatching { resolver.delete(Telephony.Mms.CONTENT_URI, null, null) }
         SmsDeliveryTracker.clear()
+        runCatching { DeliveryReportStore.clear(app) }
         return smsDeleted
     }
 

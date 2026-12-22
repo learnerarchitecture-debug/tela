@@ -13,6 +13,47 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [2.0.0-alpha05] — 2026-12-22
+
+Persistent SMS delivery status. Every message you send now shows whether it reached the
+recipient, and that status survives app restarts and reboots. Real SMS read/send/receive
+is unchanged.
+
+### Added
+
+- **Delivery status under outgoing bubbles:** plain-language labels with icons —
+  **Sending…**, **Sent · awaiting delivery report**, **Delivered · time**, **Not delivered**
+  (with the carrier's reason and a **Resend** action) and **Not sent** (with the failure
+  reason and a **Retry** action).
+- **Persistent, encrypted delivery records:** sent and delivery reports are stored per SMS
+  row in `SecureStore` (Android Keystore AES-256-GCM, key `delivery_reports_v1`, bounded
+  to 500 newest entries). Status survives process death, app restarts and reboots, and is
+  pruned automatically when messages are deleted or are no longer in the provider.
+- **Multipart-aware tracking:** every part must be accepted by the radio and confirmed by
+  the carrier; any failed part marks the message **Not sent** or **Not delivered**.
+- **Human-readable failure reasons:** sent-report error codes (no network service, radio
+  off, network rejected, queue limit, FDN, short-code errors) and non-zero carrier
+  TP-Status delivery reports (congestion, busy, unavailable, no response, rejected, or
+  carrier code) are mapped to plain English.
+- **Tests:** 16 new JVM tests (104 total) for the delivery state machine, delivery-before-sent
+  report ordering, multipart failures, hydration, failure-reason mapping, and JSON
+  persistence codec round-trips, clamping, corruption handling and record caps.
+
+### Changed
+
+- `versionCode` 8 → 9, `versionName` `2.0.0-alpha04` → `2.0.0-alpha05`.
+- The sent timestamp (`date_sent`) is now written when Tela sends an SMS.
+- Outgoing messages loaded from the provider that Tela did not track (older messages or
+  sent by another app) show **Sent** without "awaiting delivery report".
+- Deleted threads/messages and Clean Slate also remove their delivery records.
+
+### Not possible (honest limit)
+
+- **Read receipts for standard SMS:** SMS has no read-receipt protocol, so no SMS app can
+  know when the other person opens a message on their phone. Tela never shows a fake
+  "Read" status. Delivery confirmation depends on the carrier returning a delivery report;
+  when it does not, the message stays **Sent · awaiting delivery report**.
+
 ## [2.0.0-alpha04] — 2026-12-22
 
 Phase 2 "Flow 2.0" automation, plus inline notification reply for people and on-device

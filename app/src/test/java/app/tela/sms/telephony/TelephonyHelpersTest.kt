@@ -89,12 +89,23 @@ class TelephonyHelpersTest {
     }
 
     @Test
-    fun unknownReceiptFallsBackToSinglePartResult() {
+    fun unknownReceiptsCreateSinglePartRecords() {
         val rowId = 9_000_004L
         assertNull(SmsDeliveryTracker.stateFor(rowId))
         assertEquals(DeliveryState.SENT, SmsDeliveryTracker.markSentPart(rowId, 0, true))
+        assertEquals(DeliveryState.SENT, SmsDeliveryTracker.stateFor(rowId))
+        SmsDeliveryTracker.clearRow(rowId)
+
         assertEquals(DeliveryState.FAILED, SmsDeliveryTracker.markSentPart(rowId, 0, false))
+        assertEquals(DeliveryState.FAILED, SmsDeliveryTracker.stateFor(rowId))
+        SmsDeliveryTracker.clearRow(rowId)
+
         assertEquals(DeliveryState.DELIVERED, SmsDeliveryTracker.markDeliveredPart(rowId, 0, true))
-        assertEquals(DeliveryState.SENT, SmsDeliveryTracker.markDeliveredPart(rowId, 0, false))
+        assertEquals(DeliveryState.DELIVERED, SmsDeliveryTracker.stateFor(rowId))
+        SmsDeliveryTracker.clearRow(rowId)
+
+        assertEquals(DeliveryState.NOT_DELIVERED, SmsDeliveryTracker.markDeliveredPart(rowId, 0, false))
+        assertEquals(DeliveryState.NOT_DELIVERED, SmsDeliveryTracker.stateFor(rowId))
+        SmsDeliveryTracker.clearRow(rowId)
     }
 }

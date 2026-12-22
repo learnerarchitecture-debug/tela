@@ -108,8 +108,16 @@ sideload dialog.
 - [ ] **New message**: entering a number opens a thread with a prefilled draft if given;
       sending from the composer creates an outgoing SMS bubble.
 - [ ] Sending to another phone delivers a real SMS; multipart (long) messages arrive
-      complete; the bubble moves from Sending to Sent and, where the carrier supports
-      delivery reports, to Delivered. Airplane mode/failed sends show Failed and a notice.
+      complete. Under the outgoing bubble the status moves **Sending… → Sent · awaiting
+      delivery report → Delivered · time** where the carrier returns delivery reports. If the
+      carrier reports a failure it shows **Not delivered** with a reason and **Resend**.
+- [ ] Delivery status survives closing the app, swiping it from recents, and rebooting the
+      phone; deleting a message removes its status. Delivery records are stored encrypted
+      (`SecureStore`, key `delivery_reports_v1`), never as plaintext preferences.
+- [ ] Airplane mode / radio-off send failure shows **Not sent** with a plain-English reason
+      and **Retry**; retrying sends a fresh message.
+- [ ] **Read receipts:** no outgoing bubble ever claims "Read" — standard SMS has no read
+      receipt, so only Sent / Delivered / Not delivered are shown.
 - [ ] Sending is blocked with a clear notice while Tela lacks default-SMS role or core
       permissions, and the draft stays in the composer.
 - [ ] **Incoming SMS** (from another phone) arrives in the right thread, updates unread

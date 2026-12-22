@@ -14,6 +14,8 @@ enum class DeliveryState {
     SENDING,
     SENT,
     DELIVERED,
+    /** The carrier sent a delivery report saying the SMS did not reach the recipient. */
+    NOT_DELIVERED,
     FAILED,
 }
 
@@ -28,6 +30,12 @@ data class Message(
     val isUnread: Boolean = false,
     val timestamp: Long = 0L,
     val threadId: Long? = null,
+    /** Why an outgoing message was not sent or not delivered (short, plain English). */
+    val statusReason: String? = null,
+    /** When the carrier confirmed delivery, or null if not delivered yet. */
+    val deliveredAt: Long? = null,
+    /** True when Tela tracked this send and expects a carrier delivery report. */
+    val deliveryTracked: Boolean = false,
 )
 
 data class Conversation(

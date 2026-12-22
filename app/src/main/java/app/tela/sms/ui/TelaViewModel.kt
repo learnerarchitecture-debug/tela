@@ -1201,7 +1201,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     val conversation = conversations[failedIndex]
                     conversations[failedIndex] = conversation.copy(
                         messages = conversation.messages.map { message ->
-                            if (message.id == optimisticId) message.copy(status = DeliveryState.FAILED) else message
+                            if (message.id == optimisticId) {
+                                message.copy(
+                                    status = DeliveryState.FAILED,
+                                    statusReason = error.message ?: "Could not send this SMS.",
+                                )
+                            } else {
+                                message
+                            }
                         },
                     )
                 }
@@ -1222,14 +1229,19 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         if (index < 0) return
         val current = conversations[index]
         val message = current.messages.lastOrNull { it.id == messageId } ?: return
-        if (!message.isOutgoing || message.status != DeliveryState.FAILED) return
+        if (!message.isOutgoing) return
+        if (message.status != DeliveryState.FAILED && message.status != DeliveryState.NOT_DELIVERED) return
         if (!smsReady) {
             actionNotice = "Set Tela as your default SMS app and allow SMS permissions first."
             return
         }
         conversations[index] = current.copy(
             messages = current.messages.map {
-                if (it.id == messageId) it.copy(status = DeliveryState.SENDING) else it
+                if (it.id == messageId) {
+                    it.copy(status = DeliveryState.SENDING, statusReason = null, deliveredAt = null)
+                } else {
+                    it
+                }
             },
         )
         viewModelScope.launch {
@@ -1256,7 +1268,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     val conversation = conversations[failedIndex]
                     conversations[failedIndex] = conversation.copy(
                         messages = conversation.messages.map {
-                            if (it.id == messageId) it.copy(status = DeliveryState.FAILED) else it
+                            if (it.id == messageId) {
+                                it.copy(
+                                    status = DeliveryState.FAILED,
+                                    statusReason = error.message ?: "Could not resend this SMS.",
+                                )
+                            } else {
+                                it
+                            }
                         },
                     )
                 }

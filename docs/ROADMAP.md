@@ -26,7 +26,10 @@ Status legend: ✅ done · 🟡 partial / alpha · 🔴 planned
 - ✅ Telephony provider repository: read conversations/messages from `content://sms`,
   thread grouping, contact names when allowed, SIM labels
 - ✅ Sending via `SmsManager`: single/multipart SMS, dual-SIM subscription selection where
-  available, sent and delivery reports while the app process is alive, failure states
+  available, failure states
+- ✅ Delivery status persisted encrypted across restarts (`v2.0.0-alpha05`): Sending…,
+  Sent · awaiting delivery report, Delivered · time, Not delivered with reason + Resend,
+  Not sent with reason + Retry. Read receipts are **not possible** for standard SMS
 - ✅ Default-SMS-app manifest components: `SMS_DELIVER` receiver, `WAP_PUSH_DELIVER`
   receiver, `RESPOND_VIA_MESSAGE` service and `sms:`/`smsto:`/`mms:`/`mmsto:` handlers
 - ✅ Incoming SMS inserted into the Telephony provider; incoming notifications with
@@ -39,11 +42,8 @@ Status legend: ✅ done · 🟡 partial / alpha · 🔴 planned
 - ✅ Intent handling for `sms:` links, shared text and quick replies
 - 🟡 MMS download, viewing and sending are **not implemented**; `WAP_PUSH_DELIVER` shows
   an honest "not supported yet" notification, and inbound MMS is not stored or rendered
-- 🟡 Delivery reports are tracked in process memory; after a restart outgoing messages
-  show as Sent rather than Delivered
-
-**Remaining exit criteria:** MMS pipeline, persisted delivery-report state, device test
-matrix on Android 8–15 and dual-SIM devices.
+**Remaining exit criteria:** MMS pipeline, device test matrix on Android 8–15 and dual-SIM
+devices.
 
 ## 3. Tela Vault and privacy controls — shipped (`v0.3.0-alpha01`)
 

@@ -750,36 +750,86 @@ private fun MessageBubble(
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
-                    Row(
+                    Text(
+                        text = message.timeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.72f),
                         modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = message.timeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = contentColor.copy(alpha = 0.72f),
-                        )
-                        if (outgoing) {
-                            val (icon, description) = deliveryIcon(message.status)
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = description,
-                                tint = contentColor.copy(alpha = 0.82f),
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
+                    )
                 }
             }
-            if (outgoing && message.status == DeliveryState.FAILED) {
+            if (outgoing) {
+                OutgoingStatus(
+                    message = message,
+                    onRetry = onRetry,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Plain-language delivery status under an outgoing bubble:
+ * Sending… → Sent (awaiting carrier delivery report) → Delivered or Not delivered.
+ */
+@Composable
+private fun OutgoingStatus(
+    message: Message,
+    onRetry: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val (icon, label) = deliverySummary(message)
+    val tint = when (message.status) {
+        DeliveryState.DELIVERED -> scheme.secondary
+        DeliveryState.NOT_DELIVERED, DeliveryState.FAILED -> scheme.error
+        else -> scheme.onSurfaceVariant
+    }
+    Column(
+        modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+            )
+        }
+        val failed = message.status == DeliveryState.FAILED ||
+            message.status == DeliveryState.NOT_DELIVERED
+        if (failed) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                val reason = message.statusReason
+                if (!reason.isNullOrBlank()) {
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 230.dp),
+                    )
+                }
                 TextButton(
                     onClick = onRetry,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.height(30.dp),
                 ) {
                     Text(
-                        text = "Not sent • Retry",
+                        text = if (message.status == DeliveryState.NOT_DELIVERED) "Resend" else "Retry",
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.error,
                     )
@@ -789,11 +839,20 @@ private fun MessageBubble(
     }
 }
 
-private fun deliveryIcon(state: DeliveryState): Pair<ImageVector, String> = when (state) {
-    DeliveryState.SENDING -> Icons.Rounded.Schedule to "Sending"
-    DeliveryState.SENT -> Icons.Rounded.Check to "Sent"
-    DeliveryState.DELIVERED -> Icons.Rounded.DoneAll to "Delivered"
-    DeliveryState.FAILED -> Icons.Rounded.ErrorOutline to "Failed"
+private fun deliverySummary(message: Message): Pair<ImageVector, String> = when (message.status) {
+    DeliveryState.SENDING -> Icons.Rounded.Schedule to "Sending…"
+    DeliveryState.SENT -> Icons.Rounded.Check to if (message.deliveryTracked) {
+        "Sent · awaiting delivery report"
+    } else {
+        "Sent"
+    }
+    DeliveryState.DELIVERED -> Icons.Rounded.DoneAll to (
+        message.deliveredAt?.takeIf { it > 0L }?.let { ts ->
+            "Delivered · ${TelephonyFormatting.formatMessageTime(ts)}"
+        } ?: "Delivered"
+        )
+    DeliveryState.NOT_DELIVERED -> Icons.Rounded.ErrorOutline to "Not delivered"
+    DeliveryState.FAILED -> Icons.Rounded.ErrorOutline to "Not sent"
 }
 
 @Composable
