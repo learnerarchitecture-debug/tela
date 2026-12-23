@@ -26,8 +26,8 @@ android {
         applicationId = "app.tela.sms"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "3.0.0-alpha01"
+        versionCode = 13
+        versionName = "3.0.0-alpha02"
 
         vectorDrawables {
             useSupportLibrary = true

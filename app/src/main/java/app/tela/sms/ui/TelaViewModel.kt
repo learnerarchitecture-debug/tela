@@ -271,6 +271,23 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     private var nextConversationId = 1L
     private var pendingOpenThreadId: Long? = null
 
+    // v3.0 state read during init — declared before init so delegates exist when
+    // refreshPrivacyLocks()/refreshCategoryDnd()/refreshSmsSignature() run.
+    var lockedCategories by mutableStateOf(setOf<TelaCategory>())
+        private set
+    var hiddenThreadIds by mutableStateOf(setOf<Long>())
+        private set
+    var showHiddenThreads by mutableStateOf(false)
+        private set
+    var categoryUnlocked by mutableStateOf(setOf<TelaCategory>())
+        private set
+    var smsSignatureEnabled by mutableStateOf(false)
+        private set
+    var smsSignature by mutableStateOf("")
+        private set
+    var mutedCategories by mutableStateOf(setOf<TelaCategory>())
+        private set
+
     init {
         refreshTelephonyStatus(triggerReload = false)
         if (smsReady) refreshInbox()
@@ -2012,12 +2029,6 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Privacy & security 3.0 ----
 
-    var lockedCategories by mutableStateOf(setOf<TelaCategory>())
-        private set
-
-    var hiddenThreadIds by mutableStateOf(setOf<Long>())
-        private set
-
     fun refreshPrivacyLocks() {
         val app = getApplication<Application>()
         lockedCategories = runCatching { PerCategoryLockStore.lockedCategories(app) }.getOrDefault(emptySet())
@@ -2041,9 +2052,6 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun isThreadHidden(threadId: Long?): Boolean = threadId != null && threadId in hiddenThreadIds
 
     /** Session-only reveal switch for hidden conversations; resets on next app start. */
-    var showHiddenThreads by mutableStateOf(false)
-        private set
-
     fun updateShowHiddenThreads(show: Boolean) {
         showHiddenThreads = show
     }
@@ -2051,9 +2059,6 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     /** True when the app lock is on and the category requires an extra unlock this session. */
     fun isCategoryLocked(category: TelaCategory): Boolean =
         appLockEnabled && category in lockedCategories && category !in categoryUnlocked
-
-    var categoryUnlocked by mutableStateOf(setOf<TelaCategory>())
-        private set
 
     /** Verifies the app-lock PIN before revealing a locked category. */
     fun unlockCategory(category: TelaCategory, pin: String): Boolean {
@@ -2096,11 +2101,6 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Messaging 3.0 ----
 
-    var smsSignatureEnabled by mutableStateOf(false)
-        private set
-    var smsSignature by mutableStateOf("")
-        private set
-
     fun refreshSmsSignature() {
         val app = getApplication<Application>()
         smsSignatureEnabled = runCatching { SmsSignature.isEnabled(app) }.getOrDefault(false)
@@ -2118,9 +2118,6 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---- Flow 3.0 ----
-
-    var mutedCategories by mutableStateOf(setOf<TelaCategory>())
-        private set
 
     fun refreshCategoryDnd() {
         mutedCategories = runCatching {

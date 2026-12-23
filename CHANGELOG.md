@@ -13,6 +13,21 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha02] - 2026-12-23
+
+Hotfix for a startup crash in `3.0.0-alpha01`: `TelaViewModel`'s `init` block refreshed
+the new v3.0 state (privacy locks, hidden threads, category DND, SMS signature) before
+their Compose state properties were initialized, which threw a `NullPointerException`
+when the app opened. The properties are now declared before `init`, so launch works.
+
+### Changed
+
+- Moved v3.0 Compose state properties (`lockedCategories`, `hiddenThreadIds`,
+  `showHiddenThreads`, `categoryUnlocked`, `smsSignatureEnabled`, `smsSignature`,
+  `mutedCategories`) above `TelaViewModel.init`.
+- `versionCode` 12 -> 13, `versionName` `3.0.0-alpha01` -> `3.0.0-alpha02`.
+- All `3.0.0-alpha01` features and limits are unchanged.
+
 ## [3.0.0-alpha01] - 2026-12-23
 
 The first v3.0 increment: Tela Shield 3.0 signals, Tela Ledger 2.0 insights, Tela Flow 3.0

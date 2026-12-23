@@ -1,6 +1,8 @@
 # Tela v3.0 — Feature Proposals
 
-> **Status: in progress.** `3.0.0-alpha01` ships: Shield 3.0 signals (sender verification,
+> **Status: in progress.** `3.0.0-alpha02` is a startup-crash hotfix for `3.0.0-alpha01`
+> (Compose state properties now declared before `TelaViewModel.init`). `3.0.0-alpha01` ships:
+> Shield 3.0 signals (sender verification,
 > coordinated-scam waves, duplicate-sender detection, scam education cards, sender reputation
 > recorded from trust/block choices and shown in the contact card); Ledger 2.0 (editable
 > monthly budgets, merchant normalization, recurring charges, unusual-spend alerts, CSV
