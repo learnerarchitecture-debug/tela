@@ -116,7 +116,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
     private val draftSaveJobs = mutableMapOf<String, Job>()
 
-    var hasOnboarded by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_ONBOARDED, false))
+    // SharedPreferences getters throw ClassCastException if an older or corrupted
+    // build stored a different type under the same key; never let that crash startup.
+    private fun prefBool(key: String, default: Boolean): Boolean =
+        runCatching { prefs.getBoolean(key, default) }.getOrDefault(default)
+
+    private fun prefInt(key: String, default: Int): Int =
+        runCatching { prefs.getInt(key, default) }.getOrDefault(default)
+
+    private fun prefLong(key: String, default: Long): Long =
+        runCatching { prefs.getLong(key, default) }.getOrDefault(default)
+
+    var hasOnboarded by mutableStateOf(prefBool(TelaPrefs.KEY_ONBOARDED, false))
         private set
 
     val conversations = mutableStateListOf<Conversation>()
@@ -129,15 +140,15 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Material You: follow the Android 12+ wallpaper palette (brand colours as fallback). */
     var dynamicColorEnabled by mutableStateOf(
-        prefs.getBoolean(TelaPrefs.KEY_DYNAMIC_COLOR, false),
+        prefBool(TelaPrefs.KEY_DYNAMIC_COLOR, false),
     )
         private set
 
-    var shieldEnabled by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_SHIELD_ENABLED, true))
+    var shieldEnabled by mutableStateOf(prefBool(TelaPrefs.KEY_SHIELD_ENABLED, true))
         private set
-    var hideOtpOnLockScreen by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_HIDE_OTP_LOCK, true))
+    var hideOtpOnLockScreen by mutableStateOf(prefBool(TelaPrefs.KEY_HIDE_OTP_LOCK, true))
         private set
-    var hideNotificationContent by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_HIDE_PREVIEW, true))
+    var hideNotificationContent by mutableStateOf(prefBool(TelaPrefs.KEY_HIDE_PREVIEW, true))
         private set
 
     /** Real default-SMS-role and permission state for the setup UI. */
@@ -162,18 +173,24 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var composeRequest by mutableStateOf<ComposeRequest?>(null)
         private set
 
-    var blockedSenderCount by mutableStateOf(SenderOverrides.blockedCount(application))
+    var blockedSenderCount by mutableStateOf(
+        runCatching { SenderOverrides.blockedCount(application) }.getOrDefault(0),
+    )
         private set
-    var trustedSenderCount by mutableStateOf(SenderOverrides.trustedCount(application))
+    var trustedSenderCount by mutableStateOf(
+        runCatching { SenderOverrides.trustedCount(application) }.getOrDefault(0),
+    )
         private set
 
     /** File name of the most recent encrypted Clean Slate backup. */
-    var lastBackupLabel by mutableStateOf(BackupCodec.latestBackupFile(application)?.name)
+    var lastBackupLabel by mutableStateOf(
+        runCatching { BackupCodec.latestBackupFile(application)?.name }.getOrNull(),
+    )
         private set
 
     /** Whether Tela checks the update channel and downloads newer releases automatically on launch. */
     var autoDownloadUpdates by mutableStateOf(
-        prefs.getBoolean(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, true),
+        prefBool(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, true),
     )
         private set
 
@@ -183,44 +200,54 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Security & Tela Flow state ----
 
-    var appLockEnabled by mutableStateOf(AppLockStore.isEnabled(application))
+    var appLockEnabled by mutableStateOf(
+        runCatching { AppLockStore.isEnabled(application) }.getOrDefault(false),
+    )
         private set
-    var isLocked by mutableStateOf(AppLockStore.isEnabled(application))
+    var isLocked by mutableStateOf(
+        runCatching { AppLockStore.isEnabled(application) }.getOrDefault(false),
+    )
         private set
     var unlockError by mutableStateOf<String?>(null)
         private set
     var autoLockMinutes by mutableStateOf(
-        prefs.getInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, 0).coerceAtLeast(0),
+        prefInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, 0).coerceAtLeast(0),
     )
         private set
 
     var autoDeleteOtpMinutes by mutableStateOf(
-        prefs.getInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, 0).coerceAtLeast(0),
+        prefInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, 0).coerceAtLeast(0),
     )
         private set
     var quietHoursEnabled by mutableStateOf(
-        prefs.getBoolean(TelaPrefs.KEY_QUIET_HOURS_ENABLED, false),
+        prefBool(TelaPrefs.KEY_QUIET_HOURS_ENABLED, false),
     )
         private set
     var quietStartHour by mutableStateOf(
-        prefs.getInt(TelaPrefs.KEY_QUIET_START_HOUR, 22).coerceIn(0, 23),
+        prefInt(TelaPrefs.KEY_QUIET_START_HOUR, 22).coerceIn(0, 23),
     )
         private set
     var quietEndHour by mutableStateOf(
-        prefs.getInt(TelaPrefs.KEY_QUIET_END_HOUR, 7).coerceIn(0, 23),
+        prefInt(TelaPrefs.KEY_QUIET_END_HOUR, 7).coerceIn(0, 23),
     )
         private set
 
-    var mutedThreadIds by mutableStateOf(ThreadPrefs.mutedThreadIds(application))
+    var mutedThreadIds by mutableStateOf(
+        runCatching { ThreadPrefs.mutedThreadIds(application) }.getOrDefault(emptySet()),
+    )
         private set
 
     /** Thread ids the user secured: screenshots blocked and inbox preview hidden. */
-    var securedThreadIds by mutableStateOf(ThreadPrefs.securedThreadIds(application))
+    var securedThreadIds by mutableStateOf(
+        runCatching { ThreadPrefs.securedThreadIds(application) }.getOrDefault(emptySet()),
+    )
         private set
 
     // ---- Flow 2.0 automation state ----
 
-    var archivedThreadIds by mutableStateOf(ThreadPrefs.archivedThreadIds(application))
+    var archivedThreadIds by mutableStateOf(
+        runCatching { ThreadPrefs.archivedThreadIds(application) }.getOrDefault(emptySet()),
+    )
         private set
     var templates by mutableStateOf<List<MessageTemplate>>(emptyList())
         private set
@@ -237,25 +264,30 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var flowHistory by mutableStateOf<List<FlowHistoryEntry>>(emptyList())
         private set
-    var digestEnabled by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, false))
+    var digestEnabled by mutableStateOf(prefBool(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, false))
         private set
-    var digestHour by mutableStateOf(prefs.getInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, 18).coerceIn(0, 23))
+    var digestHour by mutableStateOf(prefInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, 18).coerceIn(0, 23))
         private set
     var autoCleanDays by mutableStateOf(
-        AUTO_CLEAN_CATEGORIES.associateWith { FlowAutomation.autoCleanDays(application, it) },
+        AUTO_CLEAN_CATEGORIES.associateWith { category ->
+            runCatching { FlowAutomation.autoCleanDays(application, category) }.getOrDefault(0)
+        },
     )
         private set
 
-    var shieldStats by mutableStateOf(ShieldLearning.stats(application))
+    var shieldStats by mutableStateOf(
+        runCatching { ShieldLearning.stats(application) }
+            .getOrDefault(AdaptiveShieldProfile.EMPTY.stats()),
+    )
         private set
 
     /** When on, copied one-time codes are cleared from the clipboard after a delay. */
     var clipboardGuardEnabled by mutableStateOf(
-        prefs.getBoolean(TelaPrefs.KEY_CLIPBOARD_GUARD_ENABLED, true),
+        prefBool(TelaPrefs.KEY_CLIPBOARD_GUARD_ENABLED, true),
     )
         private set
     var clipboardGuardSeconds by mutableStateOf(
-        prefs.getInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, 60).coerceIn(15, 300),
+        prefInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, 60).coerceIn(15, 300),
     )
         private set
 
@@ -366,7 +398,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         if (hasOnboarded && autoDownloadUpdates && !isLocked) {
-            val lastCheck = prefs.getLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
+            val lastCheck = prefLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
             if (System.currentTimeMillis() - lastCheck > AUTO_UPDATE_RECHECK_MS) {
                 autoUpdateCheckStarted = false
                 autoCheckForUpdates()
@@ -492,7 +524,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         val app = getApplication<Application>()
-        if (AppLockStore.verifyPin(app, pin)) {
+        if (runCatching { AppLockStore.verifyPin(app, pin) }.getOrDefault(false)) {
             isLocked = false
             unlockError = null
             failedUnlockAttempts = 0
@@ -833,8 +865,12 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             contactSimOverrides = loaded.contactSim
             flowHistoryEnabled = loaded.flowHistoryEnabled
             flowHistory = loaded.flowHistory
-            archivedThreadIds = ThreadPrefs.archivedThreadIds(app)
-            mutedThreadIds = ThreadPrefs.mutedThreadIds(app)
+            archivedThreadIds = runCatching { ThreadPrefs.archivedThreadIds(app) }
+                .getOrDefault(archivedThreadIds)
+            mutedThreadIds = runCatching { ThreadPrefs.mutedThreadIds(app) }
+                .getOrDefault(mutedThreadIds)
+            securedThreadIds = runCatching { ThreadPrefs.securedThreadIds(app) }
+                .getOrDefault(securedThreadIds)
         }
     }
 
@@ -1039,7 +1075,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         contactSimOverrides[SenderOverrides.normalizeKey(address)]?.takeIf { it >= 0 }
 
     fun isSenderTrusted(address: String): Boolean =
-        SenderOverrides.isTrusted(getApplication<Application>(), address)
+        runCatching { SenderOverrides.isTrusted(getApplication<Application>(), address) }
+            .getOrDefault(false)
 
     fun setContactSim(address: String, subscriptionId: Int) {
         val app = getApplication<Application>()
@@ -1688,14 +1725,15 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                         conversations.clear()
                         activeConversationId = null
                         resetSettingsToDefaults()
-                        SenderOverrides.clear(app)
-                        SecureStore.clear(app)
-                        prefs.edit().clear().apply()
+                        runCatching { SenderOverrides.clear(app) }
+                        runCatching { SecureStore.clear(app) }
+                        runCatching { prefs.edit().clear().apply() }
                         blockedSenderCount = 0
                         trustedSenderCount = 0
                         mutedThreadIds = emptySet()
                         securedThreadIds = emptySet()
-                        shieldStats = ShieldLearning.stats(app)
+                        shieldStats = runCatching { ShieldLearning.stats(app) }
+                            .getOrDefault(AdaptiveShieldProfile.EMPTY.stats())
                         hasOnboarded = false
                         selectedTab = TelaTab.MESSAGES
                     }
@@ -2280,11 +2318,19 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
             val compatibility = UpdateManager.compatibilityNote(release, BuildConfig.DEBUG)
             if (compatibility != null) {
-                updateState = UpdateState.Available(release, installable = false, note = compatibility)
+                // A silent background check must not surface a confusing "Release found"
+                // warning for an APK from the other install channel (debug vs release).
+                updateState = if (silent) {
+                    UpdateState.Idle
+                } else {
+                    UpdateState.Available(release, installable = false, note = compatibility)
+                }
                 return@launch
             }
 
-            val existing = withContext(Dispatchers.IO) { UpdateManager.downloadedApkFor(app, release) }
+            val existing = withContext(Dispatchers.IO) {
+                runCatching { UpdateManager.downloadedApkFor(app, release) }.getOrNull()
+            }
             if (existing != null) {
                 updateState = UpdateState.ReadyToInstall(
                     release = release,

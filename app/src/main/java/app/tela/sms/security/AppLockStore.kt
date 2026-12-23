@@ -12,14 +12,14 @@ object AppLockStore {
         !SecureStore.getString(context, KEY_HASH).isNullOrBlank() &&
             !SecureStore.getString(context, KEY_SALT).isNullOrBlank()
 
-    fun setPin(context: Context, pin: String): Boolean {
-        if (!PinHasher.isValidPin(pin)) return false
+    fun setPin(context: Context, pin: String): Boolean = runCatching {
+        if (!PinHasher.isValidPin(pin)) return@runCatching false
         val salt = PinHasher.generateSalt()
         val hash = PinHasher.hash(pin, salt)
         SecureStore.putString(context, KEY_SALT, PinHasher.encodeSalt(salt))
         SecureStore.putString(context, KEY_HASH, hash)
-        return true
-    }
+        true
+    }.getOrDefault(false)
 
     fun verifyPin(context: Context, pin: String): Boolean {
         val salt = SecureStore.getString(context, KEY_SALT) ?: return false

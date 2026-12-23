@@ -13,6 +13,38 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha03] - 2026-12-23
+
+Stability release focused on the two most reported problems: crashes around becoming the
+default SMS app, and confusion between the debug and release install channels.
+
+### Fixed
+
+- **Default-SMS-app crash paths hardened end to end.** Every store read/write
+  (`SecureStore`, `SenderOverrides`, `ShieldLearning`, `ThreadPrefs`, `AppLockStore`),
+  notification setup, provider cursor access and receiver entry point is now
+  failure-isolated: a damaged preference, encrypted profile or provider row can no
+  longer crash the app or drop an incoming SMS.
+- `SmsDeliverReceiver` now saves the SMS first and runs Shield, Flow, mute and DND
+  checks as best-effort layers, so notifications can never take the message down.
+- `TelephonyRepository.loadConversations` isolates each provider row and message
+  mapping; one malformed row no longer breaks the whole inbox. A last-resort plain
+  message renderer keeps real SMS visible even if an optional feature fails.
+- Notification action, reply, OTP cleanup and delivery-status receivers, and the
+  intent router, are wrapped so a bad intent cannot crash the process.
+- App-lock PIN handling and Clean Slate's reset path are failure-isolated.
+- Silent update checks no longer surface a confusing "Release found" warning when
+  the newest APK belongs to the other install channel; the state stays idle until
+  the user checks manually.
+
+### Changed
+
+- Debug builds are labeled **"Tela debug"** on the home screen so they are never
+  mistaken for the release app (they install side by side by design).
+- Settings update card explains the debug/release channel difference and package
+  names plainly.
+- `versionCode` 13 -> 14, `versionName` `3.0.0-alpha02` -> `3.0.0-alpha03`.
+
 ## [3.0.0-alpha02] - 2026-12-23
 
 Hotfix for a startup crash in `3.0.0-alpha01`: `TelaViewModel`'s `init` block refreshed

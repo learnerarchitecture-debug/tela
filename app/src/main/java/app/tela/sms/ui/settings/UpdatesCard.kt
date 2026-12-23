@@ -129,8 +129,9 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
         when (state) {
             UpdateState.Idle -> {
                 Text(
-                    text = "Tela checks its signed update channel for newer builds, downloads them " +
-                        "over HTTPS and hands them to Android's installer. You always confirm the install.",
+                    text = "Tela checks its signed release channel for newer builds, downloads " +
+                        "them over HTTPS and hands them to Android's installer. Updates never " +
+                        "block the app from opening, and you always confirm the install.",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     lineHeight = 18.sp,
@@ -392,9 +393,14 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
         )
         if (BuildConfig.DEBUG) {
             Spacer(modifier = Modifier.height(8.dp))
-            CardNote(
-                "Debug build: release APKs are production-signed, so this build can check " +
-                    "for and inspect releases but cannot install them in place.",
+            NoteBox(
+                text = "Debug test build: this APK has package ${BuildConfig.APPLICATION_ID} and is " +
+                    "labeled \"Tela debug\" on your home screen. It installs alongside the " +
+                    "release app and cannot be updated by a release APK. Use the release-channel " +
+                    "APK for in-place updates.",
+                icon = Icons.Rounded.Warning,
+                tint = scheme.tertiary,
+                container = scheme.tertiaryContainer.copy(alpha = 0.5f),
             )
         }
         SettingDivider()

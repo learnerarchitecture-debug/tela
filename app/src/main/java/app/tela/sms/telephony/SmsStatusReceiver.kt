@@ -12,6 +12,10 @@ import app.tela.sms.data.DeliveryState
 class SmsStatusReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        runCatching { handle(context, intent) }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
         val rowId = intent.getLongExtra(EXTRA_ROW_ID, -1L)
         if (rowId <= 0L) return
         val app = context.applicationContext

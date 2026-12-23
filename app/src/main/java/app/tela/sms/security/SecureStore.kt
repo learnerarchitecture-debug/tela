@@ -72,11 +72,11 @@ object SecureStore {
 
     fun putString(context: Context, key: String, value: String) {
         val encrypted = runCatching { encrypt(context, value) }.getOrNull() ?: return
-        prefs(context).edit().putString(key, encrypted).apply()
+        runCatching { prefs(context).edit().putString(key, encrypted).apply() }
     }
 
     fun getString(context: Context, key: String, default: String? = null): String? {
-        val raw = prefs(context).getString(key, null) ?: return default
+        val raw = runCatching { prefs(context).getString(key, null) }.getOrNull() ?: return default
         return runCatching { decrypt(context, raw) }.getOrNull() ?: default
     }
 
@@ -119,18 +119,18 @@ object SecureStore {
     }
 
     fun remove(context: Context, key: String) {
-        prefs(context).edit().remove(key).apply()
+        runCatching { prefs(context).edit().remove(key).apply() }
     }
 
     /** Clears encrypted preference values but leaves the Keystore key in place. */
     fun clear(context: Context) {
-        prefs(context).edit().clear().apply()
+        runCatching { prefs(context).edit().clear().apply() }
     }
 
     /** Removes both preference values and the Keystore key. */
     @Synchronized
     fun wipeAll(context: Context) {
-        prefs(context).edit().clear().apply()
+        runCatching { prefs(context).edit().clear().apply() }
         runCatching {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)

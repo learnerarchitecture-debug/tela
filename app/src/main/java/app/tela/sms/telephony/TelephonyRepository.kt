@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Telephony
@@ -127,39 +128,56 @@ object TelephonyRepository {
 
         val rows = mutableListOf<SmsRow>()
         cursor.use { c ->
-            val idIndex = c.getColumnIndexOrThrow(COLUMN_ID)
-            val threadIndex = c.getColumnIndexOrThrow(COLUMN_THREAD_ID)
-            val addressIndex = c.getColumnIndexOrThrow(COLUMN_ADDRESS)
-            val bodyIndex = c.getColumnIndexOrThrow(COLUMN_BODY)
-            val dateIndex = c.getColumnIndexOrThrow(COLUMN_DATE)
-            val readIndex = c.getColumnIndexOrThrow(COLUMN_READ)
-            val typeIndex = c.getColumnIndexOrThrow(COLUMN_TYPE)
+            val idIndex = c.getColumnIndex(COLUMN_ID)
+            val threadIndex = c.getColumnIndex(COLUMN_THREAD_ID)
+            val addressIndex = c.getColumnIndex(COLUMN_ADDRESS)
+            val bodyIndex = c.getColumnIndex(COLUMN_BODY)
+            val dateIndex = c.getColumnIndex(COLUMN_DATE)
+            val readIndex = c.getColumnIndex(COLUMN_READ)
+            val typeIndex = c.getColumnIndex(COLUMN_TYPE)
             val subIndex = c.getColumnIndex(COLUMN_SUB_ID)
 
             while (c.moveToNext()) {
-                val type = c.getInt(typeIndex)
-                if (type == TYPE_DRAFT) continue
-                val body = c.getString(bodyIndex).orEmpty()
-                if (body.isBlank()) continue
-                val rowId = c.getLong(idIndex)
-                val threadId = if (c.isNull(threadIndex)) rowId else c.getLong(threadIndex)
-                val address = c.getString(addressIndex)?.trim().orEmpty()
-                val date = c.getLong(dateIndex)
-                val read = c.getInt(readIndex) != 0
-                val subId = if (subIndex >= 0 && !c.isNull(subIndex)) c.getInt(subIndex) else -1
-                rows.add(SmsRow(rowId, threadId, address, body, date, read, type, subId))
+                // One malformed provider row must never break the whole inbox.
+                runCatching {
+                    if (idIndex < 0 || typeIndex < 0) return@runCatching
+                    val type = c.intOr(typeIndex)
+                    if (type == TYPE_DRAFT) return@runCatching
+                    val body = c.stringOrNull(bodyIndex).orEmpty()
+                    if (body.isBlank()) return@runCatching
+                    val rowId = c.longOr(idIndex)
+                    if (rowId <= 0L) return@runCatching
+                    val threadId = if (threadIndex < 0 || c.isNull(threadIndex)) {
+                        rowId
+                    } else {
+                        c.longOr(threadIndex, rowId)
+                    }
+                    val address = c.stringOrNull(addressIndex)?.trim().orEmpty()
+                    val date = c.longOr(dateIndex)
+                    val read = c.intOr(readIndex) != 0
+                    val subId = if (subIndex >= 0 && !c.isNull(subIndex)) {
+                        c.intOr(subIndex, -1)
+                    } else {
+                        -1
+                    }
+                    rows.add(SmsRow(rowId, threadId, address, body, date, read, type, subId))
+                }
             }
         }
         // Restore persisted delivery receipts for this process, and drop records whose
         // SMS row no longer exists in the provider.
         syncDeliveryRecords(context, rows.mapTo(HashSet()) { it.id })
 
-        val sims = activeSims(context)
+        val sims = runCatching { activeSims(context) }.getOrDefault(emptyList())
         val now = System.currentTimeMillis()
-        val adaptive = ShieldLearning.load(context)
-        val pinnedThreads = ThreadPrefs.pinnedThreadIds(context)
-        val blockedKeys = SenderOverrides.blockedKeys(context)
-        val trustedKeys = SenderOverrides.trustedKeys(context)
+        val adaptive = runCatching { ShieldLearning.load(context) }
+            .getOrDefault(AdaptiveShieldProfile.EMPTY)
+        val pinnedThreads = runCatching { ThreadPrefs.pinnedThreadIds(context) }
+            .getOrDefault(emptySet())
+        val blockedKeys = runCatching { SenderOverrides.blockedKeys(context) }
+            .getOrDefault(emptySet())
+        val trustedKeys = runCatching { SenderOverrides.trustedKeys(context) }
+            .getOrDefault(emptySet())
         // Flow rule relabels (advisory). Fraud is never downgraded by an override.
         val categoryOverrides = runCatching { CategoryOverrideStore.all(context) }.getOrDefault(emptyMap())
 
@@ -172,16 +190,20 @@ object TelephonyRepository {
             threadAddress[threadId] = address
             threadSubscription[threadId] = threadRows.lastOrNull { it.subId >= 0 }?.subId ?: -1
             threadMessages[threadId] = threadRows.map { row ->
-                toMessage(
-                    row = row,
-                    fallbackAddress = address,
-                    shieldEnabled = shieldEnabled,
-                    isContact = lookupContactName(context, address) != null,
-                    trusted = SenderOverrides.normalizeKey(address).takeIf { it.isNotEmpty() }
-                        ?.let { it in trustedKeys } == true,
-                    adaptive = adaptive,
-                    now = now,
-                )
+                runCatching {
+                    toMessage(
+                        row = row,
+                        fallbackAddress = address,
+                        shieldEnabled = shieldEnabled,
+                        isContact = lookupContactName(context, address) != null,
+                        trusted = SenderOverrides.normalizeKey(address).takeIf { it.isNotEmpty() }
+                            ?.let { it in trustedKeys } == true,
+                        adaptive = adaptive,
+                        now = now,
+                    )
+                }.getOrElse {
+                    plainSmsMessage(row, now)
+                }
             }.toMutableList()
         }
 
@@ -189,7 +211,7 @@ object TelephonyRepository {
             val key = SenderOverrides.normalizeKey(record.senderAddress)
             if (key.isNotEmpty() && key in blockedKeys) return@forEach
             val messages = threadMessages.getOrPut(record.threadId) { mutableListOf() }
-            messages.add(
+            runCatching {
                 toMmsMessage(
                     record = record,
                     shieldEnabled = shieldEnabled,
@@ -197,10 +219,12 @@ object TelephonyRepository {
                     trusted = key.takeIf { it.isNotEmpty() }?.let { it in trustedKeys } == true,
                     adaptive = adaptive,
                     now = now,
-                ),
-            )
-            if (record.senderAddress.isNotBlank()) threadAddress[record.threadId] = record.senderAddress
-            if (record.subscriptionId >= 0) threadSubscription[record.threadId] = record.subscriptionId
+                )
+            }.getOrNull()?.let { message ->
+                messages.add(message)
+                if (record.senderAddress.isNotBlank()) threadAddress[record.threadId] = record.senderAddress
+                if (record.subscriptionId >= 0) threadSubscription[record.threadId] = record.subscriptionId
+            }
         }
 
         val conversations = threadMessages.mapNotNull { (threadId, messages) ->
@@ -253,22 +277,30 @@ object TelephonyRepository {
         var category = TelaCategory.PERSONAL
         var flagReason: String? = null
         if (!outgoing && shieldEnabled) {
-            val verdict = ShieldEngine.classify(
-                sender = row.address.ifBlank { fallbackAddress },
-                body = row.body,
-                isContact = isContact,
-                adaptive = adaptive,
-            )
-            if (trusted && verdict.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
-                // A trusted sender overrides only spam/fraud flags; OTP and transaction
-                // categories still work for their messages.
-                category = TelaCategory.PERSONAL
-            } else {
-                category = verdict.category
-                if (verdict.isFlagged) flagReason = verdict.reasons.joinToString(" • ")
+            val verdict = runCatching {
+                ShieldEngine.classify(
+                    sender = row.address.ifBlank { fallbackAddress },
+                    body = row.body,
+                    isContact = isContact,
+                    adaptive = adaptive,
+                )
+            }.getOrNull()
+            if (verdict != null) {
+                if (trusted && verdict.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
+                    // A trusted sender overrides only spam/fraud flags; OTP and transaction
+                    // categories still work for their messages.
+                    category = TelaCategory.PERSONAL
+                } else {
+                    category = verdict.category
+                    if (verdict.isFlagged) flagReason = verdict.reasons.joinToString(" • ")
+                }
             }
         }
-        val delivery = if (outgoing) SmsDeliveryTracker.infoFor(row.id) else null
+        val delivery = if (outgoing) {
+            runCatching { SmsDeliveryTracker.infoFor(row.id) }.getOrNull()
+        } else {
+            null
+        }
         val providerState = when (row.type) {
             TYPE_OUTBOX, TYPE_QUEUED -> DeliveryState.SENDING
             TYPE_FAILED -> DeliveryState.FAILED
@@ -350,26 +382,38 @@ object TelephonyRepository {
 
         val baseRows = mutableListOf<MmsBaseRow>()
         cursor.use { c ->
-            val idIndex = c.getColumnIndexOrThrow(COLUMN_ID)
-            val threadIndex = c.getColumnIndexOrThrow(COLUMN_THREAD_ID)
-            val boxIndex = c.getColumnIndexOrThrow("msg_box")
-            val dateIndex = c.getColumnIndexOrThrow("date")
-            val dateSentIndex = c.getColumnIndexOrThrow("date_sent")
-            val readIndex = c.getColumnIndexOrThrow("read")
-            val contentTypeIndex = c.getColumnIndexOrThrow("ct_t")
-            val subjectIndex = c.getColumnIndexOrThrow("sub")
+            val idIndex = c.getColumnIndex(COLUMN_ID)
+            val threadIndex = c.getColumnIndex(COLUMN_THREAD_ID)
+            val boxIndex = c.getColumnIndex("msg_box")
+            val dateIndex = c.getColumnIndex("date")
+            val dateSentIndex = c.getColumnIndex("date_sent")
+            val readIndex = c.getColumnIndex("read")
+            val contentTypeIndex = c.getColumnIndex("ct_t")
+            val subjectIndex = c.getColumnIndex("sub")
             val subIndex = c.getColumnIndex(COLUMN_SUB_ID)
             while (c.moveToNext() && baseRows.size < limit) {
-                val id = c.getLong(idIndex)
-                val box = c.getInt(boxIndex)
-                if (!MmsMapping.shouldInclude(box)) continue
-                val threadId = if (c.isNull(threadIndex)) id else c.getLong(threadIndex)
-                val date = maxOf(c.getLong(dateIndex), c.getLong(dateSentIndex))
-                val read = c.getInt(readIndex) != 0
-                val contentType = c.getString(contentTypeIndex).orEmpty()
-                val subject = c.getString(subjectIndex).orEmpty()
-                val subId = if (subIndex >= 0 && !c.isNull(subIndex)) c.getInt(subIndex) else -1
-                baseRows += MmsBaseRow(id, threadId, box, date, read, contentType, subject, subId)
+                runCatching {
+                    if (idIndex < 0) return@runCatching
+                    val id = c.longOr(idIndex)
+                    if (id <= 0L) return@runCatching
+                    val box = c.intOr(boxIndex, -1)
+                    if (!MmsMapping.shouldInclude(box)) return@runCatching
+                    val threadId = if (threadIndex < 0 || c.isNull(threadIndex)) {
+                        id
+                    } else {
+                        c.longOr(threadIndex, id)
+                    }
+                    val date = maxOf(c.longOr(dateIndex), c.longOr(dateSentIndex))
+                    val read = c.intOr(readIndex) != 0
+                    val contentType = c.stringOrNull(contentTypeIndex).orEmpty()
+                    val subject = c.stringOrNull(subjectIndex).orEmpty()
+                    val subId = if (subIndex >= 0 && !c.isNull(subIndex)) {
+                        c.intOr(subIndex, -1)
+                    } else {
+                        -1
+                    }
+                    baseRows += MmsBaseRow(id, threadId, box, date, read, contentType, subject, subId)
+                }
             }
         }
         if (baseRows.isEmpty()) return emptyList()
@@ -493,17 +537,21 @@ object TelephonyRepository {
         var category = TelaCategory.PERSONAL
         var flagReason: String? = null
         if (!outgoing && shieldEnabled) {
-            val verdict = ShieldEngine.classify(
-                sender = record.senderAddress,
-                body = record.text.ifBlank { record.subject },
-                isContact = isContact,
-                adaptive = adaptive,
-            )
-            if (trusted && verdict.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
-                category = TelaCategory.PERSONAL
-            } else {
-                category = verdict.category
-                if (verdict.isFlagged) flagReason = verdict.reasons.joinToString(" • ")
+            val verdict = runCatching {
+                ShieldEngine.classify(
+                    sender = record.senderAddress,
+                    body = record.text.ifBlank { record.subject },
+                    isContact = isContact,
+                    adaptive = adaptive,
+                )
+            }.getOrNull()
+            if (verdict != null) {
+                if (trusted && verdict.category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD)) {
+                    category = TelaCategory.PERSONAL
+                } else {
+                    category = verdict.category
+                    if (verdict.isFlagged) flagReason = verdict.reasons.joinToString(" • ")
+                }
             }
         }
         val body = record.text.ifBlank {
@@ -528,6 +576,49 @@ object TelephonyRepository {
     }
 
     private fun MmsRecord.hasAttachments(): Boolean = attachments.isNotEmpty()
+
+    /** Last-resort mapping so a real SMS row still renders if an optional feature fails. */
+    private fun plainSmsMessage(row: SmsRow, now: Long): Message {
+        val outgoing = row.type == TYPE_SENT || row.type == TYPE_OUTBOX ||
+            row.type == TYPE_FAILED || row.type == TYPE_QUEUED
+        return Message(
+            id = "sms-${row.id}",
+            body = row.body,
+            timeLabel = runCatching { TelephonyFormatting.formatMessageTime(row.date, now) }
+                .getOrDefault(""),
+            isOutgoing = outgoing,
+            category = TelaCategory.PERSONAL,
+            status = when (row.type) {
+                TYPE_OUTBOX, TYPE_QUEUED -> DeliveryState.SENDING
+                TYPE_FAILED -> DeliveryState.FAILED
+                else -> DeliveryState.SENT
+            },
+            isUnread = !outgoing && !row.read,
+            timestamp = row.date,
+            threadId = row.threadId,
+        )
+    }
+
+    private fun Cursor.intOr(index: Int, default: Int = 0): Int =
+        if (index >= 0 && !isNull(index)) {
+            runCatching { getInt(index) }.getOrDefault(default)
+        } else {
+            default
+        }
+
+    private fun Cursor.longOr(index: Int, default: Long = 0L): Long =
+        if (index >= 0 && !isNull(index)) {
+            runCatching { getLong(index) }.getOrDefault(default)
+        } else {
+            default
+        }
+
+    private fun Cursor.stringOrNull(index: Int): String? =
+        if (index >= 0 && !isNull(index)) {
+            runCatching { getString(index) }.getOrNull()
+        } else {
+            null
+        }
 
     private fun syncDeliveryRecords(context: Context, existingRowIds: Set<Long>) {
         runCatching {
@@ -903,39 +994,48 @@ object TelephonyRepository {
             arrayOf(TYPE_INBOX.toString()),
             null,
         ) ?: return CategoryDeleteResult(0, 0)
-        val adaptive = ShieldLearning.load(app)
-        val trustedKeys = SenderOverrides.trustedKeys(app)
+        val adaptive = runCatching { ShieldLearning.load(app) }
+            .getOrDefault(AdaptiveShieldProfile.EMPTY)
+        val trustedKeys = runCatching { SenderOverrides.trustedKeys(app) }
+            .getOrDefault(emptySet())
         val matchedIds = mutableListOf<Long>()
         val threadIds = mutableSetOf<Long>()
         cursor.use { c ->
-            val idIndex = c.getColumnIndexOrThrow(COLUMN_ID)
-            val threadIndex = c.getColumnIndexOrThrow(COLUMN_THREAD_ID)
-            val addressIndex = c.getColumnIndexOrThrow(COLUMN_ADDRESS)
-            val bodyIndex = c.getColumnIndexOrThrow(COLUMN_BODY)
-            val dateIndex = c.getColumnIndexOrThrow(COLUMN_DATE)
+            val idIndex = c.getColumnIndex(COLUMN_ID)
+            val threadIndex = c.getColumnIndex(COLUMN_THREAD_ID)
+            val addressIndex = c.getColumnIndex(COLUMN_ADDRESS)
+            val bodyIndex = c.getColumnIndex(COLUMN_BODY)
+            val dateIndex = c.getColumnIndex(COLUMN_DATE)
             while (c.moveToNext()) {
-                if (beforeMs != null && c.getLong(dateIndex) > beforeMs) continue
-                val address = c.getString(addressIndex).orEmpty()
-                val body = c.getString(bodyIndex).orEmpty()
-                if (body.isBlank()) continue
-                val isContact = lookupContactName(app, address) != null
-                var category = TelaCategory.PERSONAL
-                if (shieldEnabled || TelaCategory.OTP in categories) {
-                    category = ShieldEngine.classify(
-                        sender = address,
-                        body = body,
-                        isContact = isContact,
-                        adaptive = adaptive,
-                    ).category
-                    if (category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD) &&
-                        SenderOverrides.normalizeKey(address) in trustedKeys
-                    ) {
-                        category = TelaCategory.PERSONAL
+                runCatching {
+                    if (idIndex < 0) return@runCatching
+                    if (beforeMs != null && c.longOr(dateIndex) > beforeMs) return@runCatching
+                    val address = c.stringOrNull(addressIndex).orEmpty()
+                    val body = c.stringOrNull(bodyIndex).orEmpty()
+                    if (body.isBlank()) return@runCatching
+                    val isContact = lookupContactName(app, address) != null
+                    var category = TelaCategory.PERSONAL
+                    if (shieldEnabled || TelaCategory.OTP in categories) {
+                        category = runCatching {
+                            ShieldEngine.classify(
+                                sender = address,
+                                body = body,
+                                isContact = isContact,
+                                adaptive = adaptive,
+                            ).category
+                        }.getOrDefault(TelaCategory.PERSONAL)
+                        if (category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD) &&
+                            SenderOverrides.normalizeKey(address) in trustedKeys
+                        ) {
+                            category = TelaCategory.PERSONAL
+                        }
                     }
-                }
-                if (category in categories) {
-                    matchedIds += c.getLong(idIndex)
-                    if (!c.isNull(threadIndex)) threadIds += c.getLong(threadIndex)
+                    if (category in categories) {
+                        matchedIds += c.longOr(idIndex)
+                        if (threadIndex >= 0 && !c.isNull(threadIndex)) {
+                            threadIds += c.longOr(threadIndex)
+                        }
+                    }
                 }
             }
         }
@@ -981,12 +1081,14 @@ object TelephonyRepository {
             val key = SenderOverrides.normalizeKey(record.senderAddress)
             var category = TelaCategory.PERSONAL
             if (shieldEnabled || TelaCategory.OTP in categories) {
-                category = ShieldEngine.classify(
-                    sender = record.senderAddress,
-                    body = record.text.ifBlank { record.subject },
-                    isContact = lookupContactName(app, record.senderAddress) != null,
-                    adaptive = adaptive,
-                ).category
+                category = runCatching {
+                    ShieldEngine.classify(
+                        sender = record.senderAddress,
+                        body = record.text.ifBlank { record.subject },
+                        isContact = lookupContactName(app, record.senderAddress) != null,
+                        adaptive = adaptive,
+                    ).category
+                }.getOrDefault(TelaCategory.PERSONAL)
                 if (category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD) && key in trustedKeys) {
                     category = TelaCategory.PERSONAL
                 }

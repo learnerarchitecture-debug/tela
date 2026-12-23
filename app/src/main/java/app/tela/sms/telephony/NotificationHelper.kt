@@ -27,32 +27,34 @@ object NotificationHelper {
     private const val BRAND_INDIGO = 0xFF292EA6.toInt()
 
     fun ensureChannels(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val messages = NotificationChannel(
-            CHANNEL_MESSAGES,
-            "SMS messages",
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = "Incoming SMS and verification codes"
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return@runCatching
+            val messages = NotificationChannel(
+                CHANNEL_MESSAGES,
+                "SMS messages",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Incoming SMS and verification codes"
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
+            val mms = NotificationChannel(
+                CHANNEL_MMS,
+                "MMS",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Picture message notifications"
+            }
+            val automation = NotificationChannel(
+                CHANNEL_AUTOMATION,
+                "Tela Flow",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Flow rule alerts and the daily digest"
+            }
+            manager.createNotificationChannel(messages)
+            manager.createNotificationChannel(mms)
+            manager.createNotificationChannel(automation)
         }
-        val mms = NotificationChannel(
-            CHANNEL_MMS,
-            "MMS",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Picture message notifications"
-        }
-        val automation = NotificationChannel(
-            CHANNEL_AUTOMATION,
-            "Tela Flow",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Flow rule alerts and the daily digest"
-        }
-        manager.createNotificationChannel(messages)
-        manager.createNotificationChannel(mms)
-        manager.createNotificationChannel(automation)
     }
 
     @SuppressLint("MissingPermission")
@@ -67,6 +69,27 @@ object NotificationHelper {
         maskOtpOnLockScreen: Boolean,
         timestamp: Long,
         rowId: Long = -1L,
+    ) {
+        runCatching {
+            notifyIncomingInternal(
+                context, threadId, address, contactName, body, category,
+                hideContent, maskOtpOnLockScreen, timestamp, rowId,
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun notifyIncomingInternal(
+        context: Context,
+        threadId: Long,
+        address: String,
+        contactName: String?,
+        body: String,
+        category: TelaCategory,
+        hideContent: Boolean,
+        maskOtpOnLockScreen: Boolean,
+        timestamp: Long,
+        rowId: Long,
     ) {
         if (!TelephonyPermissions.canPostNotifications(context)) return
         ensureChannels(context)
@@ -234,6 +257,11 @@ object NotificationHelper {
 
     @SuppressLint("MissingPermission")
     fun notifyMms(context: Context) {
+        runCatching { notifyMmsInternal(context) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun notifyMmsInternal(context: Context) {
         if (!TelephonyPermissions.canPostNotifications(context)) return
         ensureChannels(context)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -264,6 +292,11 @@ object NotificationHelper {
     /** Notification posted by a Flow rule's "Notify" action. Never includes hidden bodies. */
     @SuppressLint("MissingPermission")
     fun notifyRule(context: Context, notificationId: Int, title: String, text: String) {
+        runCatching { notifyRuleInternal(context, notificationId, title, text) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun notifyRuleInternal(context: Context, notificationId: Int, title: String, text: String) {
         if (!TelephonyPermissions.canPostNotifications(context)) return
         ensureChannels(context)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -291,6 +324,11 @@ object NotificationHelper {
     /** Count-only daily digest: never includes message bodies or sender names. */
     @SuppressLint("MissingPermission")
     fun notifyDigest(context: Context, unread: Int, flagged: Int, otps: Int) {
+        runCatching { notifyDigestInternal(context, unread, flagged, otps) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun notifyDigestInternal(context: Context, unread: Int, flagged: Int, otps: Int) {
         if (!TelephonyPermissions.canPostNotifications(context)) return
         ensureChannels(context)
         val summary = buildString {

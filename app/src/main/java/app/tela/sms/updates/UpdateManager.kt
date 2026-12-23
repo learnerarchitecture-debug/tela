@@ -199,10 +199,10 @@ object UpdateManager {
             return "This release does not include an APK asset yet."
         }
         if (isDebugBuild && !release.apkIsDebug) {
-            return "This debug build cannot install the production-signed release APK. Install a release build to receive in-app updates."
+            return "This debug test build (app.tela.sms.debug) uses a separate package and debug key, so the production-signed release APK cannot update it. Install the release-channel APK to receive in-app updates."
         }
         if (!isDebugBuild && release.apkIsDebug) {
-            return "The latest release only contains a debug APK, which cannot update this release build."
+            return "The latest release only contains a debug test APK, which installs as a separate app (Tela debug) and cannot update this release build."
         }
         return null
     }

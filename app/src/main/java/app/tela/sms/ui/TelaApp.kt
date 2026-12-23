@@ -217,7 +217,9 @@ private fun TelaMain(viewModel: TelaViewModel) {
                             subscriptionId = conversation.subscriptionId,
                         )
                     },
-                    activeSims = TelephonyRepository.activeSims(viewModel.getApplication<android.app.Application>()),
+                    activeSims = runCatching {
+                        TelephonyRepository.activeSims(viewModel.getApplication<android.app.Application>())
+                    }.getOrDefault(emptyList()),
                     contactSim = viewModel.contactSim(conversation.address),
                     isTrustedSender = viewModel.isSenderTrusted(conversation.address),
                     senderReputation = viewModel.senderReputation(conversation.address),

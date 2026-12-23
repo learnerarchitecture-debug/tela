@@ -8,14 +8,16 @@ import android.content.Intent
 class OtpCleanupReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION_DELETE_OTP) return
-        val rowId = intent.getLongExtra(EXTRA_ROW_ID, -1L)
-        val threadId = intent.getLongExtra(EXTRA_THREAD_ID, -1L)
-        if (rowId <= 0L) return
-        val app = context.applicationContext
-        runCatching { TelephonyRepository.deleteMessage(app, rowId) }
-        if (threadId > 0L) NotificationHelper.cancel(app, threadId)
-        TelephonyEvents.notifyChanged()
+        runCatching {
+            if (intent.action != ACTION_DELETE_OTP) return@runCatching
+            val rowId = intent.getLongExtra(EXTRA_ROW_ID, -1L)
+            val threadId = intent.getLongExtra(EXTRA_THREAD_ID, -1L)
+            if (rowId <= 0L) return@runCatching
+            val app = context.applicationContext
+            runCatching { TelephonyRepository.deleteMessage(app, rowId) }
+            if (threadId > 0L) NotificationHelper.cancel(app, threadId)
+            TelephonyEvents.notifyChanged()
+        }
     }
 
     companion object {

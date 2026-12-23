@@ -46,26 +46,33 @@ object SenderOverrides {
     @Synchronized
     private fun ensureLoaded(context: Context): Lists {
         cached?.let { return it }
-        val app = context.applicationContext
-        migrateLegacy(app)
-        val blocked = SecureStore.getStringSet(app, KEY_BLOCKED)
-        val trusted = SecureStore.getStringSet(app, KEY_TRUSTED) - blocked
+        val app = context.applicationContext ?: context
+        runCatching { migrateLegacy(app) }
+        val blocked = runCatching { SecureStore.getStringSet(app, KEY_BLOCKED) }
+            .getOrDefault(emptySet())
+        val trusted = runCatching { SecureStore.getStringSet(app, KEY_TRUSTED) }
+            .getOrDefault(emptySet()) - blocked
         return Lists(blocked, trusted).also { cached = it }
     }
 
     @Synchronized
     private fun migrateLegacy(context: Context) {
-        if (SecureStore.getBoolean(context, KEY_MIGRATED, false)) return
-        val legacy = context.applicationContext
-            .getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-        val oldBlocked = legacy.getStringSet(LEGACY_KEY_BLOCKED, emptySet()).orEmpty()
-        val oldTrusted = legacy.getStringSet(LEGACY_KEY_TRUSTED, emptySet()).orEmpty()
+        if (runCatching { SecureStore.getBoolean(context, KEY_MIGRATED, false) }.getOrDefault(false)) return
+        val legacy = runCatching {
+            context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        }.getOrNull() ?: return
+        val oldBlocked = runCatching {
+            legacy.getStringSet(LEGACY_KEY_BLOCKED, emptySet()).orEmpty()
+        }.getOrDefault(emptySet())
+        val oldTrusted = runCatching {
+            legacy.getStringSet(LEGACY_KEY_TRUSTED, emptySet()).orEmpty()
+        }.getOrDefault(emptySet())
         if (oldBlocked.isNotEmpty() || oldTrusted.isNotEmpty()) {
             val blocked = SecureStore.getStringSet(context, KEY_BLOCKED) + oldBlocked
             val trusted = (SecureStore.getStringSet(context, KEY_TRUSTED) + oldTrusted) - blocked
             SecureStore.putStringSet(context, KEY_BLOCKED, blocked)
             SecureStore.putStringSet(context, KEY_TRUSTED, trusted)
-            legacy.edit().clear().apply()
+            runCatching { legacy.edit().clear().apply() }
         }
         SecureStore.putBoolean(context, KEY_MIGRATED, true)
     }

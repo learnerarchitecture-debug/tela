@@ -30,16 +30,16 @@ object TelephonyPermissions {
         }
     }.toTypedArray()
 
-    fun isDefaultSmsApp(context: Context): Boolean {
+    fun isDefaultSmsApp(context: Context): Boolean = runCatching {
         val app = context.applicationContext
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roleManager = app.getSystemService(RoleManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = app.getSystemService(RoleManager::class.java) ?: return@runCatching false
             roleManager.isRoleAvailable(RoleManager.ROLE_SMS) && roleManager.isRoleHeld(RoleManager.ROLE_SMS)
         } else {
             @Suppress("DEPRECATION")
             android.provider.Telephony.Sms.getDefaultSmsPackage(app) == app.packageName
         }
-    }
+    }.getOrDefault(false)
 
     fun hasCoreSmsPermissions(context: Context): Boolean =
         corePermissions.all { granted(context, it) }
@@ -60,8 +60,9 @@ object TelephonyPermissions {
         return true
     }
 
-    fun granted(context: Context, permission: String): Boolean =
+    fun granted(context: Context, permission: String): Boolean = runCatching {
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
 
     @Suppress("DEPRECATION")
     fun defaultSmsSubscriptionId(context: Context): Int = runCatching {

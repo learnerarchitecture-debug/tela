@@ -40,7 +40,7 @@ object TelaIntentRouter {
 
     fun dispatch(context: Context, intent: Intent?) {
         if (intent == null) return
-        val request = parse(intent) ?: return
+        val request = runCatching { parse(intent) }.getOrNull() ?: return
         _requests.value = request
     }
 

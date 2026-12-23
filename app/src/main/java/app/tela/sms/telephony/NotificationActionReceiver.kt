@@ -9,6 +9,10 @@ import app.tela.sms.data.ShieldFeedback
 class NotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        runCatching { handle(context, intent) }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
         val app = context.applicationContext
         val rowId = intent.getLongExtra(EXTRA_ROW_ID, -1L)
         val threadId = intent.getLongExtra(EXTRA_THREAD_ID, -1L)
@@ -29,8 +33,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val address = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
                 val body = intent.getStringExtra(EXTRA_BODY)
                 if (address.isNotBlank()) {
-                    SenderOverrides.trust(app, address)
-                    ShieldLearning.recordFeedback(app, address, ShieldFeedback.TRUSTED, body)
+                    runCatching { SenderOverrides.trust(app, address) }
+                    runCatching {
+                        ShieldLearning.recordFeedback(app, address, ShieldFeedback.TRUSTED, body)
+                    }
                     runCatching { SenderReputationStore.recordTrust(app, address) }
                     if (threadId > 0L) {
                         runCatching { TelephonyRepository.markThreadRead(app, threadId) }

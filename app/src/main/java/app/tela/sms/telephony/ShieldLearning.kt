@@ -16,7 +16,9 @@ object ShieldLearning {
 
     @Synchronized
     fun load(context: Context): AdaptiveShieldProfile =
-        AdaptiveShieldProfile.decode(SecureStore.getString(context, KEY_PROFILE))
+        runCatching {
+            AdaptiveShieldProfile.decode(SecureStore.getString(context, KEY_PROFILE))
+        }.getOrElse { AdaptiveShieldProfile.EMPTY }
 
     @Synchronized
     fun recordFeedback(

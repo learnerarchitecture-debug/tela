@@ -17,6 +17,10 @@ import androidx.core.app.RemoteInput
 class NotificationReplyReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        runCatching { handle(context, intent) }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
         if (intent.action != ACTION_NOTIF_REPLY) return
         val reply = RemoteInput.getResultsFromIntent(intent)
             ?.getCharSequence(KEY_REPLY_TEXT)

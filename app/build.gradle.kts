@@ -26,8 +26,9 @@ android {
         applicationId = "app.tela.sms"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "3.0.0-alpha02"
+        versionCode = 14
+        versionName = "3.0.0-alpha03"
+        manifestPlaceholders["appLabel"] = "Tela"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -49,6 +50,9 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // Shown as "Tela debug" on the home screen so test builds are not confused
+            // with the release-signed app (they install side by side by design).
+            manifestPlaceholders["appLabel"] = "Tela debug"
         }
         release {
             if (hasReleaseSigning) {

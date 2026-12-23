@@ -1,7 +1,11 @@
 # Tela v3.0 — Feature Proposals
 
-> **Status: in progress.** `3.0.0-alpha02` is a startup-crash hotfix for `3.0.0-alpha01`
-> (Compose state properties now declared before `TelaViewModel.init`). `3.0.0-alpha01` ships:
+> **Status: in progress.** `3.0.0-alpha03` is a stability release: default-SMS-app crash
+> paths hardened end to end (stores, receivers, inbox loading, notifications are
+> failure-isolated) and debug/release update channels are clearly separated ("Tela debug"
+> label, no misleading silent-check warnings). `3.0.0-alpha02` was a startup-crash hotfix
+> for `3.0.0-alpha01` (Compose state properties declared before `TelaViewModel.init`).
+> `3.0.0-alpha01` ships:
 > Shield 3.0 signals (sender verification,
 > coordinated-scam waves, duplicate-sender detection, scam education cards, sender reputation
 > recorded from trust/block choices and shown in the contact card); Ledger 2.0 (editable
