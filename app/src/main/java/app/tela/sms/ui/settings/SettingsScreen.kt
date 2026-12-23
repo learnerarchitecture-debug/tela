@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Power
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tela.sms.BuildConfig
@@ -216,6 +218,14 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        SettingDivider()
+                        ToggleRow(
+                            icon = Icons.Rounded.Palette,
+                            title = "Material You colors",
+                            subtitle = "On Android 12+, follow your wallpaper palette. Older phones keep the Tela brand colors.",
+                            checked = viewModel.dynamicColorEnabled,
+                            onCheckedChange = { viewModel.updateDynamicColor(it) },
+                        )
                     }
                 }
             }
@@ -310,6 +320,10 @@ fun SettingsScreen(
                     viewModel = viewModel,
                     onEnableAppLock = { pinDialog = PinDialog.ENABLE },
                 )
+            }
+
+            item(key = "privacy-locks") {
+                PrivacyLocksSection(viewModel = viewModel)
             }
 
             item(key = "backup") {
@@ -766,6 +780,232 @@ internal fun CardNote(text: String) {
 }
 
 private enum class PinDialog { ENABLE, CHANGE, DISABLE }
+
+@Composable
+private fun PrivacyLocksSection(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    var showSignatureDialog by remember { mutableStateOf(false) }
+    var vaultEnabled by remember { mutableStateOf(viewModel.clipboardVaultEnabled()) }
+    var vaultTick by remember { mutableStateOf(0) }
+    val vaultEntries = remember(vaultTick) { viewModel.clipboardVaultEntries() }
+    Column {
+        SettingsSectionTitle("Privacy locks & silence")
+        SettingsCard {
+            Text(
+                text = "Lock categories",
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Require your app lock before opening threads in a category. Needs app lock on.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            app.tela.sms.data.TelaCategory.entries.forEach { category ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = category.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = category in viewModel.lockedCategories,
+                        onCheckedChange = { viewModel.setCategoryLocked(category, it) },
+                        enabled = viewModel.appLockEnabled,
+                    )
+                }
+            }
+            if (!viewModel.appLockEnabled) {
+                Text(
+                    text = "Turn on app lock above to use category locks.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            SettingDivider()
+            Text(
+                text = "Silence categories",
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Mute notifications for whole categories. Trusted senders still alert.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            app.tela.sms.data.TelaCategory.entries.forEach { category ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = category.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = category in viewModel.mutedCategories,
+                        onCheckedChange = { viewModel.setCategoryMuted(category, it) },
+                    )
+                }
+            }
+
+            SettingDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Show hidden conversations",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Reveal threads you hid from the conversation menu. Resets when Tela restarts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = viewModel.showHiddenThreads,
+                    onCheckedChange = viewModel::updateShowHiddenThreads,
+                )
+            }
+
+            SettingDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Clipboard vault",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Keep copied OTPs encrypted on this phone for a short time, not in system clipboard history.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = vaultEnabled,
+                    onCheckedChange = {
+                        vaultEnabled = it
+                        viewModel.setClipboardVaultEnabled(it)
+                        vaultTick++
+                    },
+                )
+            }
+            if (vaultEnabled && vaultEntries.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                vaultEntries.take(5).forEach { entry ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = entry.value,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurface,
+                            )
+                        }
+                        TextButton(onClick = {
+                            viewModel.removeClipboardVaultEntry(entry.id)
+                            vaultTick++
+                        }) { Text("Remove") }
+                    }
+                }
+                TextButton(onClick = {
+                    viewModel.clearClipboardVault()
+                    vaultTick++
+                }) { Text("Clear vault") }
+            }
+
+            SettingDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SMS signature",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = if (viewModel.smsSignatureEnabled && viewModel.smsSignature.isNotBlank())
+                            viewModel.smsSignature
+                        else
+                            "Append a name/number to outgoing SMS.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = { showSignatureDialog = true }) {
+                    Text("Edit")
+                }
+            }
+        }
+    }
+
+    if (showSignatureDialog) {
+        var signature by remember { mutableStateOf(viewModel.smsSignature) }
+        var enabled by remember { mutableStateOf(viewModel.smsSignatureEnabled) }
+        AlertDialog(
+            onDismissRequest = { showSignatureDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("SMS signature") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Add signature to outgoing SMS", modifier = Modifier.weight(1f))
+                        Switch(checked = enabled, onCheckedChange = { enabled = it })
+                    }
+                    OutlinedTextField(
+                        value = signature,
+                        onValueChange = { signature = it },
+                        label = { Text("Signature text") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Stored encrypted on this phone. Applied only to messages Tela sends.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.updateSmsSignature(enabled, signature)
+                    showSignatureDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showSignatureDialog = false }) { Text("Cancel") } },
+        )
+    }
+}
 
 @Composable
 private fun SecuritySection(

@@ -1,10 +1,18 @@
 # Tela v3.0 — Feature Proposals
 
-> **Status: proposal only.** Nothing in this document is implemented yet. v2.0 is still in
-> progress (MMS + core, AI Shield, Tela Ledger and platform polish remain). This file is a
-> menu of ideas for the **next major version**, grouped so each item can be planned, scoped
-> and shipped as a separate incremental prerelease (`3.0.0-alphaNN`) with tests and an
-> updated changelog.
+> **Status: in progress.** `3.0.0-alpha01` ships: Shield 3.0 signals (sender verification,
+> coordinated-scam waves, duplicate-sender detection, scam education cards, sender reputation
+> recorded from trust/block choices and shown in the contact card); Ledger 2.0 (editable
+> monthly budgets, merchant normalization, recurring charges, unusual-spend alerts, CSV
+> export); Flow 3.0 (rule packs, per-category DND, time-window rule engine support — editor
+> UI for windows still planned — and an encrypted rule/template transfer codec without file
+> UI yet); privacy locks (per-category app-lock gate, hidden conversations, clipboard vault);
+> outgoing SMS signature; and Material You dynamic colour. The message-reminder store is
+> groundwork only (no reminders UI or alarms yet). The remaining items below are still
+> planned; the hardware/training-dependent ones (on-device ML model, MMS send, WAP
+> retrieval, voice transcription, translation, Wear OS) are explicitly **not** implemented and
+> are never presented as shipped. Each future increment ships as `3.0.0-alphaNN` with tests and
+> an updated changelog.
 
 **Effort tags:** S = days · M = 1–2 weeks · L = 3–6 weeks · XL = weeks+.
 

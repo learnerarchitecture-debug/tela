@@ -39,6 +39,10 @@ data class RuleTrigger(
     /** TelaCategory name, or null for any category. */
     val category: String? = null,
     val isContact: Boolean? = null,
+    /** Inclusive start hour (0–23) for a time window, or null for no window. */
+    val activeFromHour: Int? = null,
+    /** Exclusive end hour (0–23) for a time window, or null for no window. */
+    val activeToHour: Int? = null,
 )
 
 /** What a Flow rule does when it matches. */

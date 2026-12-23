@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.NotificationsPaused
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
@@ -152,7 +154,9 @@ fun ConversationScreen(
     isMuted: Boolean = false,
     isSecured: Boolean = false,
     onToggleSecure: () -> Unit = {},
-    onOtpCopied: () -> Unit = {},
+    isHidden: Boolean = false,
+    onToggleHidden: (() -> Unit)? = null,
+    onOtpCopied: (String) -> Unit = {},
     isArchived: Boolean = false,
     onToggleArchive: () -> Unit = {},
     contactDnd: ContactDnd? = null,
@@ -163,6 +167,7 @@ fun ConversationScreen(
     activeSims: List<SimInfo> = emptyList(),
     contactSim: Int? = null,
     isTrustedSender: Boolean = false,
+    senderReputation: app.tela.sms.telephony.SenderReputation? = null,
     onSetContactSim: (Int) -> Unit = {},
     onClearContactSim: () -> Unit = {},
     fraudReport: FraudReportBuilder.Report? = null,
@@ -230,12 +235,14 @@ fun ConversationScreen(
                         conversation = conversation,
                         isMuted = isMuted,
                         isSecured = isSecured,
+                        isHidden = isHidden,
                         isArchived = isArchived,
                         contactDndActive = contactDnd?.enabled == true,
                         onBack = onBack,
                         onTogglePin = onTogglePin,
                         onToggleMute = onToggleMute,
                         onToggleSecure = onToggleSecure,
+                        onToggleHidden = onToggleHidden,
                         onToggleArchive = onToggleArchive,
                         onOpenDnd = { showDnd = true },
                         onOpenContactCard = { showContactCard = true },
@@ -305,7 +312,7 @@ fun ConversationScreen(
                                     message = message,
                                     onCopyOtp = { code ->
                                         clipboard.setText(AnnotatedString(code))
-                                        onOtpCopied()
+                                        onOtpCopied(code)
                                         scope.launch {
                                             snackbarHostState.showSnackbar("OTP copied to clipboard")
                                         }
@@ -363,6 +370,7 @@ fun ConversationScreen(
             activeSims = activeSims,
             contactSim = contactSim,
             isTrusted = isTrustedSender,
+            reputation = senderReputation,
             onTrustSender = onTrustSender,
             onBlockSender = onBlockSender,
             onSetSim = onSetContactSim,
@@ -407,12 +415,14 @@ private fun ConversationTopBar(
     conversation: Conversation,
     isMuted: Boolean,
     isSecured: Boolean,
+    isHidden: Boolean,
     isArchived: Boolean,
     contactDndActive: Boolean,
     onBack: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleSecure: () -> Unit,
+    onToggleHidden: (() -> Unit)?,
     onToggleArchive: () -> Unit,
     onOpenDnd: () -> Unit,
     onOpenContactCard: () -> Unit,
@@ -562,6 +572,21 @@ private fun ConversationTopBar(
                             onOpenDnd()
                         },
                     )
+                    if (onToggleHidden != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (isHidden) "Unhide conversation" else "Hide conversation") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onToggleHidden()
+                            },
+                        )
+                    }
                 }
             }
         }

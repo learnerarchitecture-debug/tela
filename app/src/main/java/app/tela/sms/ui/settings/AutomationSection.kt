@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -226,6 +227,45 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
+            }
+
+            SettingDivider()
+
+            // ---- Rule packs ----
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RowIcon(icon = Icons.Rounded.AutoAwesome)
+                Spacer(modifier = Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Rule packs",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Starter rules you can add. Nothing runs until you enable each rule.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            viewModel.rulePacks().forEach { pack ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(pack.title, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                        Text(
+                            text = pack.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { viewModel.importRulePack(pack.id) }) {
+                        Text("Add")
+                    }
+                }
             }
 
             SettingDivider()

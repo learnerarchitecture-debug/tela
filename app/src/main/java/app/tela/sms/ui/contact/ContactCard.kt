@@ -44,6 +44,7 @@ fun ContactCardDialog(
     activeSims: List<SimInfo>,
     contactSim: Int?,
     isTrusted: Boolean,
+    reputation: app.tela.sms.telephony.SenderReputation? = null,
     onTrustSender: () -> Unit,
     onBlockSender: () -> Unit,
     onSetSim: (Int) -> Unit,
@@ -111,6 +112,13 @@ fun ContactCardDialog(
                     ContactStatRow("MMS", "$mmsCount picture / group message${if (mmsCount == 1) "" else "s"}")
                 }
                 ContactStatRow("Current SIM", conversation.simLabel)
+                reputation?.let { rep ->
+                    ContactStatRow(
+                        "Your history",
+                        "${rep.label} — ${rep.trustedCount} trusted, ${rep.blockedCount} blocked" +
+                            if (rep.flaggedCount > 0) ", ${rep.flaggedCount} flagged" else "",
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(

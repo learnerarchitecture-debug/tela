@@ -82,6 +82,8 @@ fun InboxScreen(
 
     val allConversations = viewModel.conversations
     val archivedIds = viewModel.archivedThreadIds
+    val hiddenIds = viewModel.hiddenThreadIds
+    val showHidden = viewModel.showHiddenThreads
     val activeConversations = remember(allConversations.toList(), archivedIds) {
         allConversations.filter { conversation ->
             conversation.threadId?.let { it !in archivedIds } ?: true
@@ -93,11 +95,15 @@ fun InboxScreen(
         searchQuery,
         showArchived,
         archivedIds,
+        hiddenIds,
+        showHidden,
     ) {
         allConversations
             .filter { conversation ->
                 val archived = conversation.threadId?.let { it in archivedIds } ?: false
                 if (archived != showArchived) return@filter false
+                val hidden = conversation.threadId?.let { it in hiddenIds } ?: false
+                if (hidden && !showHidden) return@filter false
                 val matchesFilter = when (selectedFilter) {
                     InboxFilter.ALL -> true
                     InboxFilter.UNREAD -> conversation.unreadCount > 0

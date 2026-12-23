@@ -39,6 +39,14 @@ What is covered:
 - **TelephonyHelpersTest** — sender-key normalization for Indian numbers and sender
   headers, message/thread/date formatting, and multipart Sending/Sent/Delivered/Failed
   delivery-state transitions.
+- **ShieldV3Test** — sender verification (bank/gov claim from a non-matching sender),
+  coordinated-scam-wave grouping and fingerprint normalization, duplicate-sender detection,
+  and scam-education card lookup.
+- **LedgerV3Test** — merchant normalization/grouping, recurring-charge detection, unusual-spend
+  flagging, CSV export escaping, and budget JSON round-trips + progress/over-budget math.
+- **FlowV3Test** — rule time-window matching (including midnight wrap), rule-pack import
+  defaults to disabled, encrypted rule/template transfer round-trips, and sender-reputation
+  codec round-trips + labels.
 - **lintDebug** — manifest, resource, permission/API-level and accessibility lint checks.
   The current build has zero lint errors; remaining warnings are the oversized splash
   vector, "newer dependency available" notices and similar advisories.

@@ -13,6 +13,62 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha01] - 2026-12-23
+
+The first v3.0 increment: Tela Shield 3.0 signals, Tela Ledger 2.0 insights, Tela Flow 3.0
+automation, privacy locks and Material You. Real SMS read/send/receive is unchanged. All
+data stays on this phone; nothing sends, pays, installs or deletes without your confirmation.
+
+### Added
+
+- **Shield 3.0 - sender verification:** flags messages that claim a bank/government identity
+  from a sender that does not match (integrated into Shield scoring).
+- **Shield 3.0 - coordinated scam waves:** groups the same scam wording arriving from 3+
+  different senders and surfaces it on the Shield tab.
+- **Shield 3.0 - duplicate-sender detector:** flags the same number used under different names.
+- **Shield 3.0 - scam education cards:** bundled "how this scam works / what to do" explainers
+  for KYC, OTP, digital arrest, loan, job, investment, APK and parcel scams.
+- **Shield 3.0 - sender reputation:** encrypted per-sender trust/block history, recorded when
+  you trust or block a sender (app, notification action or Flow rule) and shown in the contact card.
+- **Ledger 2.0 - budgets:** set monthly per-category limits from the Ledger tab, with on-device
+  progress bars and over-budget warnings (read from parsed SMS, never a bank).
+- **Ledger 2.0 - merchant normalization:** groups merchant variants (AMAZON / Amazon Pay / AMZN).
+- **Ledger 2.0 - recurring-charge detection:** spots subscriptions/bills/EMIs from repeated
+  similar debits.
+- **Ledger 2.0 - unusual-spend alerts:** flags transactions far above your recent average.
+- **Ledger 2.0 - CSV export:** user-initiated export of your own ledger via the file picker.
+- **Flow 3.0 - time-window rule support:** rules can be limited to hours, including windows that
+  wrap past midnight; the engine honors and stores the fields (rule-editor UI for windows is
+  planned for a later alpha).
+- **Flow 3.0 - rule packs:** starter rules (bank fraud guard, delivery tracker, promo cleaner,
+  OTP keep-safe) that stay off until you enable them.
+- **Flow 3.0 - per-category DND:** silence notifications for whole categories; the SMS is still
+  saved and trusted senders still alert.
+- **Flow 3.0 - rule/template transfer foundation:** encrypted encode/decode helpers for moving
+  rules between phones (file import/export UI comes in a later alpha).
+- **Privacy locks:** per-category app-lock gate (PIN required when opening a locked category;
+  lasts until Tela locks again) and hidden conversations (hide from the conversation menu, reveal
+  with "Show hidden conversations" in Settings; resets on restart).
+- **Clipboard vault:** copied OTPs are kept in an encrypted local vault with auto-expiry and can
+  be viewed or cleared from Settings. The existing clipboard guard still clears the system
+  clipboard after its delay (best-effort, as Android allows).
+- **Messaging:** optional outgoing SMS signature (stored encrypted, applied only to messages
+  Tela sends).
+- **Platform:** Material You dynamic colour (Android 12+, brand colours as fallback).
+- **Tests:** 37 new JVM unit tests (198 total) for Shield 3.0, Ledger 2.0, Flow 3.0 and
+  reputation codecs.
+- `versionCode` 11 -> 12, `versionName` `2.0.0-alpha07` -> `3.0.0-alpha01`.
+
+### Honest limits
+
+- On-device **ML model**, **MMS send**, **WAP retrieval**, **voice transcription**,
+  **translation** and a **Wear OS** companion are **not implemented** - they need real
+  training or device/carrier hardware and remain planned, never faked.
+- Ledger budgets/recurring/unusual-spend are heuristic readings of SMS text, not bank data.
+- Sender verification and spoof signals are risk opinions, not proof.
+- The message-reminder store is not wired to a reminders UI or alarms yet.
+- User is god: every send, report, export and deletion requires explicit confirmation.
+
 ## [2.0.0-alpha07] — 2026-12-22
 
 Phase 3 (MMS + Messaging Core) + Phase 4 (AI Shield + Tela Ledger) combined, plus

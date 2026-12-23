@@ -43,7 +43,9 @@ object RuleMatcher {
         category: TelaCategory,
         isContact: Boolean,
         contactName: String? = null,
+        currentHour: Int? = null,
     ): Boolean {
+        if (!withinTimeWindow(trigger, currentHour)) return false
         val needle = trigger.senderContains.trim()
         if (needle.isNotEmpty()) {
             val normalizedSender = SenderOverrides.normalizeKey(sender)
@@ -67,6 +69,23 @@ object RuleMatcher {
             if (regex != null && !regex.containsMatchIn(body)) return false
         }
         return true
+    }
+
+    /**
+     * True when [currentHour] falls inside the trigger's time window. A null window
+     * (or a null currentHour) always matches. Windows may wrap past midnight
+     * (e.g. 22 → 6).
+     */
+    fun withinTimeWindow(trigger: RuleTrigger, currentHour: Int?): Boolean {
+        val from = trigger.activeFromHour ?: return true
+        val to = trigger.activeToHour ?: return true
+        if (currentHour == null) return true
+        val hour = ((currentHour % 24) + 24) % 24
+        return when {
+            from == to -> true
+            from < to -> hour in from until to
+            else -> hour >= from || hour < to // wraps past midnight
+        }
     }
 
     /** True when the rule is allowed to fire again at [nowEpochMs]. */

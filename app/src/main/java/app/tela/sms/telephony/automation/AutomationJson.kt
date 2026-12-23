@@ -167,6 +167,8 @@ object AutomationJson {
             put("bodyRegex", rule.trigger.bodyRegex)
             put("category", rule.trigger.category ?: JSONObject.NULL)
             put("isContact", rule.trigger.isContact ?: JSONObject.NULL)
+            put("activeFromHour", rule.trigger.activeFromHour ?: JSONObject.NULL)
+            put("activeToHour", rule.trigger.activeToHour ?: JSONObject.NULL)
         }
         val actions = JSONArray()
         rule.actions.forEach { actions.put(encodeAction(it)) }
@@ -194,6 +196,8 @@ object AutomationJson {
             bodyRegex = triggerObj.optString("bodyRegex", ""),
             category = categoryName,
             isContact = optionalBoolean(triggerObj, "isContact"),
+            activeFromHour = optionalInt(triggerObj, "activeFromHour"),
+            activeToHour = optionalInt(triggerObj, "activeToHour"),
         )
         val actionsArray = obj.optJSONArray("actions") ?: JSONArray()
         val actions = buildList {
@@ -273,5 +277,10 @@ object AutomationJson {
     private fun optionalBoolean(obj: JSONObject, key: String): Boolean? {
         if (!obj.has(key) || obj.isNull(key)) return null
         return obj.optBoolean(key)
+    }
+
+    private fun optionalInt(obj: JSONObject, key: String): Int? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        return obj.optInt(key, -1).takeIf { it in 0..23 }
     }
 }

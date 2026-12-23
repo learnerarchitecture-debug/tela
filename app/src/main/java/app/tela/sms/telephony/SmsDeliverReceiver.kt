@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Telephony
 import app.tela.sms.data.ShieldEngine
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.telephony.automation.CategoryDndStore
 import app.tela.sms.telephony.automation.CategoryOverrideStore
 import app.tela.sms.telephony.automation.ContactDndStore
 import app.tela.sms.telephony.automation.FlowEngine
@@ -107,6 +108,13 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         ) {
             return
         }
+
+        // Per-category DND (Flow 3.0): silence whole categories, but still alert for
+        // senders the user explicitly trusts. The SMS is always saved to the inbox.
+        val categoryMuted = runCatching {
+            CategoryDndStore.isMuted(app, category)
+        }.getOrDefault(false)
+        if (!trusted && categoryMuted) return
 
         // A Flow rule may have re-labeled the thread. Mirror the override on the
         // notification badge, but never downgrade a FRAUD flag.

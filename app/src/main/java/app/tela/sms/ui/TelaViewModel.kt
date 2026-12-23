@@ -16,11 +16,24 @@ import app.tela.sms.data.AdaptiveShieldProfile
 import app.tela.sms.data.CleanSlateResult
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.Conversation
+import app.tela.sms.data.BudgetProgress
 import app.tela.sms.data.DeliveryState
+import app.tela.sms.data.DuplicateSenderDetector
 import app.tela.sms.data.FraudReportBuilder
+import app.tela.sms.data.LedgerBudget
+import app.tela.sms.data.LedgerBudgetStore
+import app.tela.sms.data.LedgerCategory
+import app.tela.sms.data.LedgerCsvExporter
 import app.tela.sms.data.LedgerSummary
 import app.tela.sms.data.LedgerTransaction
+import app.tela.sms.data.MassScamDetector
 import app.tela.sms.data.Message
+import app.tela.sms.data.RecurringCharge
+import app.tela.sms.data.RecurringDetector
+import app.tela.sms.data.ScamEducation
+import app.tela.sms.data.SmsSignature
+import app.tela.sms.data.UnusualSpend
+import app.tela.sms.data.UnusualSpendDetector
 import app.tela.sms.data.ShieldFeedback
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.TelaLedger
@@ -29,6 +42,9 @@ import app.tela.sms.data.ThemeMode
 import app.tela.sms.data.dominantCategory
 import app.tela.sms.security.AppLockStore
 import app.tela.sms.security.BackupCodec
+import app.tela.sms.security.ClipboardVault
+import app.tela.sms.security.HiddenThreadStore
+import app.tela.sms.security.PerCategoryLockStore
 import app.tela.sms.security.BackupConversation
 import app.tela.sms.security.BackupFormat
 import app.tela.sms.security.BackupMessage
@@ -37,6 +53,8 @@ import app.tela.sms.telephony.CategoryDeleteResult
 import app.tela.sms.telephony.ContactSimStore
 import app.tela.sms.telephony.DraftStore
 import app.tela.sms.telephony.FlowAutomation
+import app.tela.sms.telephony.SenderReputation
+import app.tela.sms.telephony.SenderReputationStore
 import app.tela.sms.telephony.NotificationHelper
 import app.tela.sms.telephony.SenderOverrides
 import app.tela.sms.telephony.ShieldLearning
@@ -51,8 +69,10 @@ import app.tela.sms.telephony.QuietHours
 import app.tela.sms.telephony.ThreadPrefs
 import app.tela.sms.telephony.automation.AutomationJson
 import app.tela.sms.telephony.automation.AutomationRule
+import app.tela.sms.telephony.automation.CategoryDndStore
 import app.tela.sms.telephony.automation.ContactDnd
 import app.tela.sms.telephony.automation.ContactDndStore
+import app.tela.sms.telephony.automation.RulePacks
 import app.tela.sms.telephony.automation.FlowHistoryEntry
 import app.tela.sms.telephony.automation.FlowHistoryStore
 import app.tela.sms.telephony.automation.MessageTemplate
@@ -106,6 +126,12 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     var selectedTab by mutableStateOf(TelaTab.MESSAGES)
     var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+
+    /** Material You: follow the Android 12+ wallpaper palette (brand colours as fallback). */
+    var dynamicColorEnabled by mutableStateOf(
+        prefs.getBoolean(TelaPrefs.KEY_DYNAMIC_COLOR, false),
+    )
+        private set
 
     var shieldEnabled by mutableStateOf(prefs.getBoolean(TelaPrefs.KEY_SHIELD_ENABLED, true))
         private set
@@ -248,6 +274,9 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshTelephonyStatus(triggerReload = false)
         if (smsReady) refreshInbox()
+        refreshPrivacyLocks()
+        refreshCategoryDnd()
+        refreshSmsSignature()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { BackupCodec.deleteLegacyPlaintextBackups(application) }
             // Triggers one-time migration of plaintext blocked/trusted prefs.
@@ -361,6 +390,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         composeRequest = null
     }
 
+    fun updateDynamicColor(enabled: Boolean) {
+        dynamicColorEnabled = enabled
+        prefs.edit().putBoolean(TelaPrefs.KEY_DYNAMIC_COLOR, enabled).apply()
+    }
+
     fun updateShieldEnabled(enabled: Boolean) {
         if (shieldEnabled == enabled) return
         shieldEnabled = enabled
@@ -429,6 +463,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun lockNow() {
         if (!appLockEnabled) return
         isLocked = true
+        categoryUnlocked = emptySet()
         unlockError = null
     }
 
@@ -492,6 +527,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val timeoutMs = autoLockMinutes * 60_000L
         if (timeoutMs == 0L || elapsed >= timeoutMs) {
             isLocked = true
+            categoryUnlocked = emptySet()
             unlockError = null
         }
     }
@@ -1026,6 +1062,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
         }
         isLocked = true
+        categoryUnlocked = emptySet()
         unlockError = null
         actionNotice = "Tela locked."
     }
@@ -1276,10 +1313,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         val now = System.currentTimeMillis()
+        val signedBody = runCatching { SmsSignature.apply(app, trimmed) }.getOrDefault(trimmed)
         val optimisticId = "pending-${nextMessageId++}"
         val optimistic = Message(
             id = optimisticId,
-            body = trimmed,
+            body = signedBody,
             timeLabel = TelephonyFormatting.formatMessageTime(now),
             isOutgoing = true,
             category = TelaCategory.PERSONAL,
@@ -1301,7 +1339,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     TelephonyRepository.sendSms(
                         context = app,
                         address = current.address,
-                        body = trimmed,
+                        body = signedBody,
                         existingThreadId = current.threadId,
                         requestedSubscriptionId = subscriptionId,
                     )
@@ -1468,6 +1506,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             val latestBody = current.messages.lastOrNull { !it.isOutgoing }?.body
             runCatching {
                 ShieldLearning.recordFeedback(app, current.address, ShieldFeedback.TRUSTED, latestBody)
+                SenderReputationStore.recordTrust(app, current.address)
                 shieldStats = ShieldLearning.stats(app)
             }
             trustedSenderCount = SenderOverrides.trustedCount(app)
@@ -1509,6 +1548,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             val latestBody = conversation.messages.lastOrNull { !it.isOutgoing }?.body
             runCatching {
                 ShieldLearning.recordFeedback(app, conversation.address, ShieldFeedback.BLOCKED, latestBody)
+                SenderReputationStore.recordBlock(app, conversation.address)
                 shieldStats = ShieldLearning.stats(app)
             }
             blockedSenderCount = SenderOverrides.blockedCount(app)
@@ -1922,6 +1962,194 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun ledgerSummary(): LedgerSummary =
         runCatching { TelaLedger.summarize(ledgerTransactions()) }
             .getOrDefault(LedgerSummary("", 0.0, 0.0, emptyMap(), 0))
+
+    fun ledgerBudgets(): List<LedgerBudget> =
+        runCatching { LedgerBudgetStore.all(getApplication()) }.getOrDefault(emptyList())
+
+    fun ledgerBudgetProgress(): List<BudgetProgress> =
+        runCatching { LedgerBudgetStore.progress(ledgerBudgets(), ledgerTransactions()) }
+            .getOrDefault(emptyList())
+
+    fun setLedgerBudget(category: LedgerCategory, monthlyLimit: Double) {
+        val app = getApplication<Application>()
+        runCatching { LedgerBudgetStore.set(app, category, monthlyLimit) }
+        actionNotice = if (monthlyLimit > 0) {
+            "Budget set for ${category.label}: ₹%,.0f / month".format(monthlyLimit)
+        } else {
+            "Budget removed for ${category.label}."
+        }
+    }
+
+    fun removeLedgerBudget(category: LedgerCategory) {
+        val app = getApplication<Application>()
+        runCatching { LedgerBudgetStore.remove(app, category) }
+        actionNotice = "Budget removed for ${category.label}."
+    }
+
+    fun recurringCharges(): List<RecurringCharge> =
+        runCatching { RecurringDetector.detect(ledgerTransactions()) }.getOrDefault(emptyList())
+
+    fun unusualSpends(): List<UnusualSpend> =
+        runCatching { UnusualSpendDetector.detect(ledgerTransactions()) }.getOrDefault(emptyList())
+
+    /** Returns CSV text for the user's ledger; the UI writes it via the file picker. */
+    fun ledgerCsv(): String =
+        runCatching { LedgerCsvExporter.toCsv(ledgerTransactions()) }.getOrDefault("")
+
+    // ---- Shield 3.0 ----
+
+    fun massScamCampaigns(): List<MassScamDetector.Campaign> =
+        runCatching { MassScamDetector.detect(conversations.toList()) }.getOrDefault(emptyList())
+
+    fun duplicateSenders(): List<DuplicateSenderDetector.Duplicate> =
+        runCatching { DuplicateSenderDetector.detect(conversations.toList()) }.getOrDefault(emptyList())
+
+    fun scamEducationCards(body: String): List<ScamEducation.Card> =
+        runCatching { ScamEducation.cardsFor(body) }.getOrDefault(emptyList())
+
+    fun senderReputation(address: String): SenderReputation? =
+        runCatching { SenderReputationStore.get(getApplication(), address) }.getOrNull()
+
+    // ---- Privacy & security 3.0 ----
+
+    var lockedCategories by mutableStateOf(setOf<TelaCategory>())
+        private set
+
+    var hiddenThreadIds by mutableStateOf(setOf<Long>())
+        private set
+
+    fun refreshPrivacyLocks() {
+        val app = getApplication<Application>()
+        lockedCategories = runCatching { PerCategoryLockStore.lockedCategories(app) }.getOrDefault(emptySet())
+        hiddenThreadIds = runCatching { HiddenThreadStore.hiddenThreadIds(app) }.getOrDefault(emptySet())
+    }
+
+    fun setCategoryLocked(category: TelaCategory, locked: Boolean) {
+        val app = getApplication<Application>()
+        runCatching { PerCategoryLockStore.setLocked(app, category, locked) }
+        refreshPrivacyLocks()
+        actionNotice = if (locked) "${category.label} now requires unlock." else "${category.label} unlocked."
+    }
+
+    fun toggleHiddenThread(threadId: Long) {
+        val app = getApplication<Application>()
+        val nowHidden = runCatching { HiddenThreadStore.toggle(app, threadId) }.getOrDefault(false)
+        refreshPrivacyLocks()
+        actionNotice = if (nowHidden) "Conversation hidden. Use Show hidden to reveal it." else "Conversation revealed."
+    }
+
+    fun isThreadHidden(threadId: Long?): Boolean = threadId != null && threadId in hiddenThreadIds
+
+    /** Session-only reveal switch for hidden conversations; resets on next app start. */
+    var showHiddenThreads by mutableStateOf(false)
+        private set
+
+    fun updateShowHiddenThreads(show: Boolean) {
+        showHiddenThreads = show
+    }
+
+    /** True when the app lock is on and the category requires an extra unlock this session. */
+    fun isCategoryLocked(category: TelaCategory): Boolean =
+        appLockEnabled && category in lockedCategories && category !in categoryUnlocked
+
+    var categoryUnlocked by mutableStateOf(setOf<TelaCategory>())
+        private set
+
+    /** Verifies the app-lock PIN before revealing a locked category. */
+    fun unlockCategory(category: TelaCategory, pin: String): Boolean {
+        val ok = runCatching { AppLockStore.verifyPin(getApplication(), pin) }.getOrDefault(false)
+        if (ok) categoryUnlocked = categoryUnlocked + category
+        return ok
+    }
+
+    // ---- Clipboard vault ----
+
+    fun clipboardVaultEnabled(): Boolean =
+        runCatching { ClipboardVault.isEnabled(getApplication()) }.getOrDefault(true)
+
+    fun setClipboardVaultEnabled(enabled: Boolean) {
+        runCatching { ClipboardVault.setEnabled(getApplication(), enabled) }
+    }
+
+    fun clipboardVaultEntries(): List<ClipboardVault.Entry> =
+        runCatching {
+            val app = getApplication<Application>()
+            ClipboardVault.pruneExpired(app)
+            ClipboardVault.all(app)
+        }.getOrDefault(emptyList())
+
+    fun removeClipboardVaultEntry(id: String) {
+        runCatching { ClipboardVault.remove(getApplication(), id) }
+    }
+
+    fun clearClipboardVault() {
+        runCatching { ClipboardVault.clear(getApplication()) }
+        actionNotice = "Clipboard vault cleared."
+    }
+
+    /** Called after the user copies an OTP: vaults it locally, then arms the wipe guard. */
+    fun onOtpCopied(code: String) {
+        val app = getApplication<Application>()
+        runCatching { ClipboardVault.pruneExpired(app); ClipboardVault.capture(app, "OTP", code) }
+        protectClipboardOtp()
+    }
+
+    // ---- Messaging 3.0 ----
+
+    var smsSignatureEnabled by mutableStateOf(false)
+        private set
+    var smsSignature by mutableStateOf("")
+        private set
+
+    fun refreshSmsSignature() {
+        val app = getApplication<Application>()
+        smsSignatureEnabled = runCatching { SmsSignature.isEnabled(app) }.getOrDefault(false)
+        smsSignature = runCatching { SmsSignature.get(app) }.getOrDefault("")
+    }
+
+    fun updateSmsSignature(enabled: Boolean, signature: String) {
+        val app = getApplication<Application>()
+        runCatching {
+            SmsSignature.setEnabled(app, enabled)
+            SmsSignature.set(app, signature)
+        }
+        refreshSmsSignature()
+        actionNotice = if (enabled && signature.isNotBlank()) "Signature saved." else "Signature settings updated."
+    }
+
+    // ---- Flow 3.0 ----
+
+    var mutedCategories by mutableStateOf(setOf<TelaCategory>())
+        private set
+
+    fun refreshCategoryDnd() {
+        mutedCategories = runCatching {
+            CategoryDndStore.mutedCategories(getApplication())
+        }.getOrDefault(emptySet())
+    }
+
+    fun setCategoryMuted(category: TelaCategory, muted: Boolean) {
+        runCatching { CategoryDndStore.setMuted(getApplication(), category, muted) }
+        refreshCategoryDnd()
+        actionNotice = if (muted) "${category.label} notifications silenced." else "${category.label} notifications on."
+    }
+
+    fun rulePacks(): List<RulePacks.Pack> = RulePacks.packs
+
+    fun importRulePack(packId: String): Int {
+        val pack = RulePacks.packById(packId) ?: return 0
+        val app = getApplication<Application>()
+        var added = 0
+        pack.rules.forEach { packRule ->
+            runCatching {
+                RuleStore.upsert(app, RulePacks.toAutomationRule(packRule))
+                added++
+            }
+        }
+        refreshAutomationLists()
+        actionNotice = "Added $added rule${if (added == 1) "" else "s"} from \"$packId\". They are off until you enable them."
+        return added
+    }
 
     // ---- Fraud reporting ----
 

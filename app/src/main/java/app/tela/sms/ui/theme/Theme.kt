@@ -1,14 +1,18 @@
 package app.tela.sms.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.tela.sms.data.ThemeMode
 
@@ -95,6 +99,7 @@ private val TelaShapes = Shapes(
 @Composable
 fun TelaTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -102,9 +107,18 @@ fun TelaTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val context = LocalContext.current
+    val colorScheme = when {
+        // Material You: follow the wallpaper palette on Android 12+, with the brand
+        // palette as the fallback on older versions.
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        darkTheme -> TelaDarkColors
+        else -> TelaLightColors
+    }
     CompositionLocalProvider(LocalTelaDarkTheme provides darkTheme) {
         MaterialTheme(
-            colorScheme = if (darkTheme) TelaDarkColors else TelaLightColors,
+            colorScheme = colorScheme,
             typography = TelaTypography,
             shapes = TelaShapes,
             content = content,

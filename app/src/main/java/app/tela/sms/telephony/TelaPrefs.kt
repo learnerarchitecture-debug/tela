@@ -32,4 +32,8 @@ object TelaPrefs {
     // Clipboard OTP guard (auto-clear copied one-time codes)
     const val KEY_CLIPBOARD_GUARD_ENABLED = "security_clipboard_guard_enabled"
     const val KEY_CLIPBOARD_GUARD_SECONDS = "security_clipboard_guard_seconds"
+
+    // v3.0 appearance
+    const val KEY_DYNAMIC_COLOR = "appearance_dynamic_color"
+    const val KEY_SMS_SIGNATURE_ENABLED = "messaging_sms_signature_enabled"
 }

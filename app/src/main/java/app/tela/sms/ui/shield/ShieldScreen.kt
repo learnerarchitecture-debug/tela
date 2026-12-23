@@ -165,12 +165,136 @@ fun ShieldScreen(
             }
         }
 
+        val campaigns = viewModel.massScamCampaigns()
+        if (campaigns.isNotEmpty()) {
+            item(key = "mass-scam") {
+                MassScamCard(campaigns = campaigns)
+            }
+        }
+
+        val duplicates = viewModel.duplicateSenders()
+        if (duplicates.isNotEmpty()) {
+            item(key = "dup-senders") {
+                DuplicateSenderCard(duplicates = duplicates)
+            }
+        }
+
+        item(key = "scam-education") {
+            ScamEducationCard()
+        }
+
         item(key = "how") {
             HowShieldDecides()
         }
 
         item(key = "report") {
             FraudReportingCard()
+        }
+    }
+}
+
+@Composable
+private fun MassScamCard(campaigns: List<app.tela.sms.data.MassScamDetector.Campaign>) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.errorContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.30f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Coordinated scam waves",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onErrorContainer,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "The same message is arriving from several different senders. Treat these with extra care.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onErrorContainer,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            campaigns.take(5).forEach { campaign ->
+                Text(
+                    text = "• ${campaign.senderCount} senders — \"${campaign.sampleMessage.take(60)}…\"",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onErrorContainer,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DuplicateSenderCard(duplicates: List<app.tela.sms.data.DuplicateSenderDetector.Duplicate>) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Numbers used under multiple names",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            duplicates.take(5).forEach { duplicate ->
+                Text(
+                    text = "• ${duplicate.names.joinToString(" / ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScamEducationCard() {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Know the scams",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Short explainers for the patterns Shield watches for. Bundled on-device, no cloud.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            app.tela.sms.data.ScamEducation.cards.forEach { card ->
+                Text(
+                    text = card.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurface,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Text(
+                    text = card.howItWorks,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "What to do: ${card.whatToDo}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.primary,
+                )
+            }
         }
     }
 }

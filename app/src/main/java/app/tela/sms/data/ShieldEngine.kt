@@ -236,6 +236,13 @@ object ShieldEngine {
             fraudScore += spoof.score
             reasons += spoof.reasons
         }
+        // A message that claims a bank/government identity from a sender that does not
+        // match is an impersonation signal (not proof).
+        val verification = SenderVerification.analyze(sender, body)
+        if (verification.mismatch && verification.points > 0) {
+            fraudScore += verification.points
+            verification.reason?.let { reasons += it }
+        }
         if (linkReport.urls.isNotEmpty() && effectiveFraud.any {
                 it.first in setOf("kyc", "kyc update", "disconnected", "disconnection", "electricity bill", "refund", "loan approved")
             }

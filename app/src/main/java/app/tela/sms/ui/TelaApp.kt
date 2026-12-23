@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -14,25 +15,36 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,9 +54,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -52,6 +67,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.tela.sms.data.Conversation
 import app.tela.sms.data.TelaTab
 import app.tela.sms.ui.chat.ConversationScreen
 import app.tela.sms.ui.inbox.InboxScreen
@@ -87,7 +103,7 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    TelaTheme(themeMode = viewModel.themeMode) {
+    TelaTheme(themeMode = viewModel.themeMode, dynamicColor = viewModel.dynamicColorEnabled) {
         val darkTheme = LocalTelaDarkTheme.current
         val view = LocalView.current
         val activeSecured = viewModel.conversations
@@ -157,6 +173,12 @@ private fun TelaMain(viewModel: TelaViewModel) {
             val conversation = viewModel.conversations.firstOrNull { it.id == activeId }
             if (conversation == null) {
                 LaunchedEffect(activeId) { viewModel.closeConversation() }
+            } else if (viewModel.isCategoryLocked(conversation.category)) {
+                CategoryLockGate(
+                    conversation = conversation,
+                    viewModel = viewModel,
+                    onBack = viewModel::closeConversation,
+                )
             } else {
                 ConversationScreen(
                     conversation = conversation,
@@ -176,7 +198,11 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     isMuted = viewModel.isConversationMuted(conversation),
                     isSecured = viewModel.isConversationSecured(conversation),
                     onToggleSecure = { viewModel.toggleSecureConversation(conversation.id) },
-                    onOtpCopied = { viewModel.protectClipboardOtp() },
+                    isHidden = viewModel.isThreadHidden(conversation.threadId),
+                    onToggleHidden = conversation.threadId?.let { threadId ->
+                        { viewModel.toggleHiddenThread(threadId) }
+                    },
+                    onOtpCopied = { code -> viewModel.onOtpCopied(code) },
                     isArchived = viewModel.isConversationArchived(conversation),
                     onToggleArchive = { viewModel.toggleArchiveConversation(conversation.id) },
                     contactDnd = viewModel.contactDnd(conversation.address),
@@ -194,6 +220,7 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     activeSims = TelephonyRepository.activeSims(viewModel.getApplication<android.app.Application>()),
                     contactSim = viewModel.contactSim(conversation.address),
                     isTrustedSender = viewModel.isSenderTrusted(conversation.address),
+                    senderReputation = viewModel.senderReputation(conversation.address),
                     onSetContactSim = { subId -> viewModel.setContactSim(conversation.address, subId) },
                     onClearContactSim = { viewModel.clearContactSim(conversation.address) },
                     fraudReport = viewModel.fraudReport(conversation.id),
@@ -201,6 +228,92 @@ private fun TelaMain(viewModel: TelaViewModel) {
             }
         } else {
             MainTabs(viewModel = viewModel, smsActions = smsActions)
+        }
+    }
+}
+
+/**
+ * Per-category lock gate: asks for the app-lock PIN before showing a conversation
+ * whose category is locked in Settings. Unlocking lasts for this app session only.
+ */
+@Composable
+private fun CategoryLockGate(
+    conversation: Conversation,
+    viewModel: TelaViewModel,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val scheme = MaterialTheme.colorScheme
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = scheme.background,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "${conversation.category.label} conversations are locked",
+                style = MaterialTheme.typography.titleLarge,
+                color = scheme.onBackground,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Enter your Tela app-lock PIN to open this conversation. The unlock lasts until Tela locks again.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(
+                value = pin,
+                onValueChange = { value ->
+                    pin = value.filter(Char::isDigit).take(8)
+                    error = null
+                },
+                label = { Text("App-lock PIN") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            error?.let { message ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.error,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(
+                onClick = {
+                    if (viewModel.unlockCategory(conversation.category, pin)) {
+                        pin = ""
+                        error = null
+                    } else {
+                        error = "Incorrect PIN."
+                        pin = ""
+                    }
+                },
+                enabled = pin.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Unlock conversation")
+            }
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = onBack) {
+                Text("Back to messages")
+            }
         }
     }
 }

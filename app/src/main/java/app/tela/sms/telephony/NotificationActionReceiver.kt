@@ -31,6 +31,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 if (address.isNotBlank()) {
                     SenderOverrides.trust(app, address)
                     ShieldLearning.recordFeedback(app, address, ShieldFeedback.TRUSTED, body)
+                    runCatching { SenderReputationStore.recordTrust(app, address) }
                     if (threadId > 0L) {
                         runCatching { TelephonyRepository.markThreadRead(app, threadId) }
                         NotificationHelper.cancel(app, threadId)

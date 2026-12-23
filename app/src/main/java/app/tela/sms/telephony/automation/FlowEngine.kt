@@ -5,6 +5,7 @@ import app.tela.sms.data.ShieldFeedback
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.telephony.NotificationHelper
 import app.tela.sms.telephony.SenderOverrides
+import app.tela.sms.telephony.SenderReputationStore
 import app.tela.sms.telephony.ShieldLearning
 import app.tela.sms.telephony.TelephonyEvents
 import app.tela.sms.telephony.TelephonyPermissions
@@ -50,7 +51,8 @@ object FlowEngine {
         val firedRules = mutableListOf<AutomationRule>()
         for (rule in rules) {
             if (rule.actions.isEmpty()) continue
-            if (!RuleMatcher.matches(rule.trigger, address, body, currentCategory, isContact, contactName)) {
+            val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            if (!RuleMatcher.matches(rule.trigger, address, body, currentCategory, isContact, contactName, currentHour)) {
                 continue
             }
             if (!RuleMatcher.withinCooldown(
@@ -153,6 +155,7 @@ object FlowEngine {
                     if (action.block) {
                         SenderOverrides.block(app, address)
                         runCatching { ShieldLearning.recordFeedback(app, address, ShieldFeedback.BLOCKED, body) }
+                        runCatching { SenderReputationStore.recordBlock(app, address) }
                         if (threadId > 0L) NotificationHelper.cancel(app, threadId)
                     } else {
                         SenderOverrides.unblock(app, address)
@@ -162,6 +165,7 @@ object FlowEngine {
                     if (action.trust) {
                         SenderOverrides.trust(app, address)
                         runCatching { ShieldLearning.recordFeedback(app, address, ShieldFeedback.TRUSTED, body) }
+                        runCatching { SenderReputationStore.recordTrust(app, address) }
                     } else {
                         SenderOverrides.removeTrust(app, address)
                     }
