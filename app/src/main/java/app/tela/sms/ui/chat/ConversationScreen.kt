@@ -917,13 +917,14 @@ private fun MessageBubble(
                         }
                     }
 
-                    if (message.hasAttachments && onOpenAttachment != null) {
+                    val openAttachment = onOpenAttachment
+                    if (message.hasAttachments && openAttachment != null) {
                         Spacer(modifier = Modifier.height(8.dp))
                         message.attachments.forEach { attachment ->
                             MmsAttachmentView(
                                 attachment = attachment,
                                 outgoing = outgoing,
-                                onOpen = onOpenAttachment!!,
+                                onOpen = openAttachment,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
