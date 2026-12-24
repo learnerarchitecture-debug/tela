@@ -67,6 +67,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.TelaTab
 import app.tela.sms.ui.chat.ConversationScreen
@@ -85,19 +86,30 @@ import app.tela.sms.ui.theme.TelaTheme
 fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
     var showLaunch by rememberSaveable { mutableStateOf(true) }
 
+    val launchOverlayVisible = showLaunch
+
     LaunchedEffect(viewModel.hasOnboarded) {
-        if (viewModel.hasOnboarded) viewModel.autoCheckForUpdates()
+        if (viewModel.hasOnboarded) runCatching { viewModel.autoCheckForUpdates() }
+    }
+
+    // Belt-and-braces: even if the launch animation is interrupted or skipped,
+    // the overlay can never stay on top and block taps on the setup buttons.
+    LaunchedEffect(launchOverlayVisible) {
+        if (launchOverlayVisible) {
+            delay(4500)
+            showLaunch = false
+        }
     }
 
     LifecycleResumeEffect(viewModel) {
-        viewModel.onAppResume()
+        runCatching { viewModel.onAppResume() }
         onPauseOrDispose { }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) viewModel.onAppBackground()
+            if (event == Lifecycle.Event.ON_STOP) runCatching { viewModel.onAppBackground() }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

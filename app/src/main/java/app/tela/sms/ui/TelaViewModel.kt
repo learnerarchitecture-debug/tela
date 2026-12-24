@@ -2,6 +2,7 @@ package app.tela.sms.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -126,6 +127,15 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun prefLong(key: String, default: Long): Long =
         runCatching { prefs.getLong(key, default) }.getOrDefault(default)
+
+    /** Persisting a setting must never crash the app (disk full, read-only storage, OEM quirks). */
+    private fun writePrefs(block: SharedPreferences.Editor.() -> Unit) {
+        runCatching {
+            val editor = prefs.edit()
+            editor.block()
+            editor.apply()
+        }
+    }
 
     var hasOnboarded by mutableStateOf(prefBool(TelaPrefs.KEY_ONBOARDED, false))
         private set
@@ -335,43 +345,59 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                AutomationSnapshot(
-                    templates = runCatching { TemplateStore.all(application) }
-                        .getOrDefault(emptyList()),
-                    scheduled = runCatching {
-                        ScheduledStore.all(application).sortedBy { it.sendAtEpochMs }
-                    }.getOrDefault(emptyList()),
-                    rules = runCatching { RuleStore.all(application) }.getOrDefault(emptyList()),
-                    dnd = runCatching { ContactDndStore.all(application) }.getOrDefault(emptyMap()),
-                )
-            }
-            templates = loaded.templates
-            scheduledMessages = loaded.scheduled
-            automationRules = loaded.rules
-            contactDndMap = loaded.dnd
-            contactSimOverrides = runCatching { ContactSimStore.all(application) }.getOrDefault(emptyMap())
-            flowHistoryEnabled = runCatching { FlowHistoryStore.isEnabled(application) }.getOrDefault(false)
-            flowHistory = runCatching { FlowHistoryStore.all(application) }.getOrDefault(emptyList())
-        }
-        viewModelScope.launch {
-            TelephonyEvents.changes.collect {
-                refreshInbox()
-                refreshAutomationLists()
-            }
-        }
-        viewModelScope.launch {
-            TelaIntentRouter.requests.collect { request ->
-                if (request != null && hasOnboarded) {
-                    handleIntentRequest(request)
-                    TelaIntentRouter.clear(request)
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    AutomationSnapshot(
+                        templates = runCatching { TemplateStore.all(application) }
+                            .getOrDefault(emptyList()),
+                        scheduled = runCatching {
+                            ScheduledStore.all(application).sortedBy { it.sendAtEpochMs }
+                        }.getOrDefault(emptyList()),
+                        rules = runCatching { RuleStore.all(application) }.getOrDefault(emptyList()),
+                        dnd = runCatching { ContactDndStore.all(application) }.getOrDefault(emptyMap()),
+                    )
                 }
+                templates = loaded.templates
+                scheduledMessages = loaded.scheduled
+                automationRules = loaded.rules
+                contactDndMap = loaded.dnd
+                contactSimOverrides = runCatching { ContactSimStore.all(application) }.getOrDefault(emptyMap())
+                flowHistoryEnabled = runCatching { FlowHistoryStore.isEnabled(application) }.getOrDefault(false)
+                flowHistory = runCatching { FlowHistoryStore.all(application) }.getOrDefault(emptyList())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Optional automation state stays at safe defaults.
+            }
+        }
+        viewModelScope.launch {
+            try {
+                TelephonyEvents.changes.collect {
+                    runCatching { refreshInbox() }
+                    runCatching { refreshAutomationLists() }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+            }
+        }
+        viewModelScope.launch {
+            try {
+                TelaIntentRouter.requests.collect { request ->
+                    if (request != null && hasOnboarded) {
+                        runCatching { handleIntentRequest(request) }
+                        runCatching { TelaIntentRouter.clear(request) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
             }
         }
     }
 
     fun completeOnboarding() {
-        prefs.edit().putBoolean(TelaPrefs.KEY_ONBOARDED, true).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_ONBOARDED, true) }
         hasOnboarded = true
         selectedTab = TelaTab.MESSAGES
         consumePendingIntent()
@@ -380,16 +406,17 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     /** Called whenever the activity resumes, so role/permission changes are picked up. */
     fun onAppResume() {
         val app = getApplication<Application>()
-        NotificationHelper.ensureChannels(app)
-        maybeLockOnResume()
+        runCatching { NotificationHelper.ensureChannels(app) }
+        runCatching { maybeLockOnResume() }
         refreshTelephonyStatus(triggerReload = false)
         refreshInbox()
         refreshAutomationLists()
         if (smsReady) {
             val shield = shieldEnabled
+            val deleteOtpAfterMinutes = autoDeleteOtpMinutes
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching {
-                    if (autoDeleteOtpMinutes > 0) FlowAutomation.cleanupExpiredOtps(app, shield)
+                    if (deleteOtpAfterMinutes > 0) FlowAutomation.cleanupExpiredOtps(app, shield)
                     // Catch up on Flow 2.0 work that alarms may have missed (Doze/reboot).
                     FlowAutomation.deliverDueScheduled(app)
                     FlowAutomation.cleanupExpiredByAge(app, shield)
@@ -401,7 +428,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             val lastCheck = prefLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
             if (System.currentTimeMillis() - lastCheck > AUTO_UPDATE_RECHECK_MS) {
                 autoUpdateCheckStarted = false
-                autoCheckForUpdates()
+                runCatching { autoCheckForUpdates() }
             }
         }
     }
@@ -412,14 +439,16 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshTelephonyStatus(triggerReload: Boolean = true) {
-        val app = getApplication<Application>()
-        val wasReady = smsReady
-        val hadPermissions = hasSmsPermissions
-        isDefaultSmsApp = TelephonyPermissions.isDefaultSmsApp(app)
-        hasSmsPermissions = TelephonyPermissions.hasCoreSmsPermissions(app)
-        if (!hadPermissions && hasSmsPermissions) TelephonyRepository.clearCaches()
-        if (triggerReload && (smsReady != wasReady || hasSmsPermissions != hadPermissions)) {
-            refreshInbox()
+        runCatching {
+            val app = getApplication<Application>()
+            val wasReady = smsReady
+            val hadPermissions = hasSmsPermissions
+            isDefaultSmsApp = TelephonyPermissions.isDefaultSmsApp(app)
+            hasSmsPermissions = TelephonyPermissions.hasCoreSmsPermissions(app)
+            if (!hadPermissions && hasSmsPermissions) TelephonyRepository.clearCaches()
+            if (triggerReload && (smsReady != wasReady || hasSmsPermissions != hadPermissions)) {
+                refreshInbox()
+            }
         }
     }
 
@@ -441,24 +470,24 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateDynamicColor(enabled: Boolean) {
         dynamicColorEnabled = enabled
-        prefs.edit().putBoolean(TelaPrefs.KEY_DYNAMIC_COLOR, enabled).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_DYNAMIC_COLOR, enabled) }
     }
 
     fun updateShieldEnabled(enabled: Boolean) {
         if (shieldEnabled == enabled) return
         shieldEnabled = enabled
-        prefs.edit().putBoolean(TelaPrefs.KEY_SHIELD_ENABLED, enabled).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_SHIELD_ENABLED, enabled) }
         refreshInbox()
     }
 
     fun updateHideOtpOnLockScreen(enabled: Boolean) {
         hideOtpOnLockScreen = enabled
-        prefs.edit().putBoolean(TelaPrefs.KEY_HIDE_OTP_LOCK, enabled).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_HIDE_OTP_LOCK, enabled) }
     }
 
     fun updateHideNotificationContent(enabled: Boolean) {
         hideNotificationContent = enabled
-        prefs.edit().putBoolean(TelaPrefs.KEY_HIDE_PREVIEW, enabled).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_HIDE_PREVIEW, enabled) }
     }
 
     // ---- App lock ----
@@ -505,8 +534,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val allowed = setOf(0, 1, 5, 15)
         val safe = if (minutes in allowed) minutes else 0
         autoLockMinutes = safe
-        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-            .edit().putInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, safe).apply()
+        writePrefs { putInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, safe) }
     }
 
     fun lockNow() {
@@ -586,41 +614,37 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun updateAutoDeleteOtpMinutes(minutes: Int) {
         val safe = if (minutes in setOf(0, 5, 15, 30, 60)) minutes else 0
         autoDeleteOtpMinutes = safe
-        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-            .edit().putInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, safe).apply()
+        writePrefs { putInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, safe) }
     }
 
     fun updateQuietHoursEnabled(enabled: Boolean) {
         quietHoursEnabled = enabled
-        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-            .edit().putBoolean(TelaPrefs.KEY_QUIET_HOURS_ENABLED, enabled).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_QUIET_HOURS_ENABLED, enabled) }
     }
 
     fun updateQuietStartHour(hour: Int) {
         val safe = ((hour % 24) + 24) % 24
         quietStartHour = safe
-        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-            .edit().putInt(TelaPrefs.KEY_QUIET_START_HOUR, safe).apply()
+        writePrefs { putInt(TelaPrefs.KEY_QUIET_START_HOUR, safe) }
     }
 
     fun updateQuietEndHour(hour: Int) {
         val safe = ((hour % 24) + 24) % 24
         quietEndHour = safe
-        getApplication<Application>().getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-            .edit().putInt(TelaPrefs.KEY_QUIET_END_HOUR, safe).apply()
+        writePrefs { putInt(TelaPrefs.KEY_QUIET_END_HOUR, safe) }
     }
 
     // ---- Clipboard OTP guard ----
 
     fun updateClipboardGuardEnabled(enabled: Boolean) {
         clipboardGuardEnabled = enabled
-        prefs.edit().putBoolean(TelaPrefs.KEY_CLIPBOARD_GUARD_ENABLED, enabled).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_CLIPBOARD_GUARD_ENABLED, enabled) }
     }
 
     fun updateClipboardGuardSeconds(seconds: Int) {
         val safe = seconds.coerceIn(15, 300)
         clipboardGuardSeconds = safe
-        prefs.edit().putInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, safe).apply()
+        writePrefs { putInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, safe) }
     }
 
     private var clipboardClearJob: Job? = null
@@ -634,10 +658,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         if (!clipboardGuardEnabled) return
         clipboardClearJob?.cancel()
         clipboardClearJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(clipboardGuardSeconds * 1000L)
-            val clipboard = getApplication<Application>()
-                .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+            try {
+                kotlinx.coroutines.delay(clipboardGuardSeconds * 1000L)
+                runCatching {
+                    val clipboard = getApplication<Application>()
+                        .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Android may block background clipboard writes; the guard is best-effort.
+            }
         }
     }
 
@@ -846,31 +878,38 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshAutomationLists() {
         val app = getApplication<Application>()
+        val currentTemplates = templates
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                AutomationSnapshot(
-                    templates = templates,
-                    scheduled = runCatching { ScheduledStore.all(app).sortedBy { it.sendAtEpochMs } }
-                        .getOrDefault(emptyList()),
-                    rules = runCatching { RuleStore.all(app) }.getOrDefault(emptyList()),
-                    dnd = runCatching { ContactDndStore.all(app) }.getOrDefault(emptyMap()),
-                    contactSim = runCatching { ContactSimStore.all(app) }.getOrDefault(emptyMap()),
-                    flowHistoryEnabled = runCatching { FlowHistoryStore.isEnabled(app) }.getOrDefault(false),
-                    flowHistory = runCatching { FlowHistoryStore.all(app) }.getOrDefault(emptyList()),
-                )
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    AutomationSnapshot(
+                        templates = currentTemplates,
+                        scheduled = runCatching { ScheduledStore.all(app).sortedBy { it.sendAtEpochMs } }
+                            .getOrDefault(emptyList()),
+                        rules = runCatching { RuleStore.all(app) }.getOrDefault(emptyList()),
+                        dnd = runCatching { ContactDndStore.all(app) }.getOrDefault(emptyMap()),
+                        contactSim = runCatching { ContactSimStore.all(app) }.getOrDefault(emptyMap()),
+                        flowHistoryEnabled = runCatching { FlowHistoryStore.isEnabled(app) }.getOrDefault(false),
+                        flowHistory = runCatching { FlowHistoryStore.all(app) }.getOrDefault(emptyList()),
+                    )
+                }
+                scheduledMessages = loaded.scheduled
+                automationRules = loaded.rules
+                contactDndMap = loaded.dnd
+                contactSimOverrides = loaded.contactSim
+                flowHistoryEnabled = loaded.flowHistoryEnabled
+                flowHistory = loaded.flowHistory
+                archivedThreadIds = runCatching { ThreadPrefs.archivedThreadIds(app) }
+                    .getOrDefault(archivedThreadIds)
+                mutedThreadIds = runCatching { ThreadPrefs.mutedThreadIds(app) }
+                    .getOrDefault(mutedThreadIds)
+                securedThreadIds = runCatching { ThreadPrefs.securedThreadIds(app) }
+                    .getOrDefault(securedThreadIds)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Keep the previous lists if an optional automation read fails.
             }
-            scheduledMessages = loaded.scheduled
-            automationRules = loaded.rules
-            contactDndMap = loaded.dnd
-            contactSimOverrides = loaded.contactSim
-            flowHistoryEnabled = loaded.flowHistoryEnabled
-            flowHistory = loaded.flowHistory
-            archivedThreadIds = runCatching { ThreadPrefs.archivedThreadIds(app) }
-                .getOrDefault(archivedThreadIds)
-            mutedThreadIds = runCatching { ThreadPrefs.mutedThreadIds(app) }
-                .getOrDefault(mutedThreadIds)
-            securedThreadIds = runCatching { ThreadPrefs.securedThreadIds(app) }
-                .getOrDefault(securedThreadIds)
         }
     }
 
@@ -1192,7 +1231,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun updateAutoCleanDays(category: TelaCategory, days: Int) {
         val app = getApplication<Application>()
         val clean = days.coerceAtLeast(0)
-        prefs.edit().putInt(TelaPrefs.autoCleanKey(category.name), clean).apply()
+        writePrefs { putInt(TelaPrefs.autoCleanKey(category.name), clean) }
         autoCleanDays = autoCleanDays + (category to clean)
         actionNotice = if (clean <= 0) {
             "Auto-delete for ${category.label} turned off."
@@ -1212,10 +1251,10 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val cleanHour = hour.coerceIn(0, 23)
         digestEnabled = enabled
         digestHour = cleanHour
-        prefs.edit()
-            .putBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, enabled)
-            .putInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, cleanHour)
-            .apply()
+        writePrefs {
+            putBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, enabled)
+            putInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, cleanHour)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 if (enabled) {
@@ -1234,37 +1273,42 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Reloads real SMS from the Telephony provider on a background thread. */
     fun refreshInbox() {
-        val app = getApplication<Application>()
-        val shield = shieldEnabled
-        val generation = ++refreshGeneration
-        refreshJob?.cancel()
-        if (!smsReady) {
-            refreshJob = null
-            applyLoadedConversations(emptyList())
-            isLoadingInbox = false
-            return
-        }
-        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            isLoadingInbox = true
-            try {
-                val loaded = withContext(Dispatchers.IO) {
-                    TelephonyRepository.loadConversations(app, shield)
+        runCatching {
+            val app = getApplication<Application>()
+            val shield = shieldEnabled
+            val generation = ++refreshGeneration
+            refreshJob?.cancel()
+            if (!smsReady) {
+                refreshJob = null
+                applyLoadedConversations(emptyList())
+                isLoadingInbox = false
+            } else {
+                val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+                    isLoadingInbox = true
+                    try {
+                        val loaded = withContext(Dispatchers.IO) {
+                            TelephonyRepository.loadConversations(app, shield)
+                        }
+                        if (generation == refreshGeneration) {
+                            applyLoadedConversations(loaded)
+                            isLoadingInbox = false
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        if (generation == refreshGeneration) {
+                            isLoadingInbox = false
+                            actionNotice = "Could not read SMS: ${error.message ?: "permission or system error"}"
+                        }
+                    }
                 }
-                if (generation == refreshGeneration) {
-                    applyLoadedConversations(loaded)
-                    isLoadingInbox = false
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (generation == refreshGeneration) {
-                    isLoadingInbox = false
-                    actionNotice = "Could not read SMS: ${error.message ?: "permission or system error"}"
-                }
+                refreshJob = job
+                job.start()
             }
+        }.onFailure { error ->
+            isLoadingInbox = false
+            actionNotice = "Could not refresh messages: ${error.message ?: "unexpected error"}"
         }
-        refreshJob = job
-        job.start()
     }
 
     private fun applyLoadedConversations(loaded: List<Conversation>) {
@@ -1272,8 +1316,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val drafts = conversations.filter { conversation ->
             conversation.threadId == null &&
                 SenderOverrides.normalizeKey(conversation.address) !in loadedKeys
+        }.distinctBy { SenderOverrides.normalizeKey(it.address) }
+        // LazyColumn uses conversation.id as its key: duplicate ids would crash
+        // composition, so merge through a map and keep the first occurrence.
+        val mergedById = LinkedHashMap<String, Conversation>(drafts.size + loaded.size)
+        for (conversation in drafts + loaded) {
+            mergedById.putIfAbsent(conversation.id, conversation)
         }
-        val merged = drafts + loaded
+        val merged = mergedById.values.toList()
 
         val activeBefore = conversations.firstOrNull { it.id == activeConversationId }
         conversations.clear()
@@ -2208,7 +2258,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateAutoDownloadSetting(enabled: Boolean) {
         autoDownloadUpdates = enabled
-        prefs.edit().putBoolean(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, enabled).apply()
+        writePrefs { putBoolean(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, enabled) }
     }
 
     /**
@@ -2257,7 +2307,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             }
             UpdateManager.installApk(app, apk)
             updateState = ready.copy(needsInstallPermission = false)
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             updateState = UpdateState.Failed(error.message ?: "Android's package installer could not be opened.")
         }
     }
@@ -2268,82 +2318,96 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         try {
             UpdateManager.openInstallPermissionSettings(getApplication())
             updateState = ready.copy(needsInstallPermission = true)
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             updateState = UpdateState.Failed(error.message ?: "Android's install permission screen could not be opened.")
         }
     }
 
     private fun startUpdateCheck(silent: Boolean, autoDownload: Boolean) {
         updateJob?.cancel()
-        prefs.edit().putLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
+        writePrefs { putLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis()) }
         updateJob = viewModelScope.launch {
-            if (!silent) updateState = UpdateState.Checking
-            val app = getApplication<Application>()
-            val currentVersion = BuildConfig.VERSION_NAME
-            val result = withContext(Dispatchers.IO) { UpdateManager.fetchLatestRelease() }
-            val release = result.getOrNull()
+            try {
+                runUpdateCheck(silent = silent, autoDownload = autoDownload)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                updateState = if (silent) {
+                    UpdateState.Idle
+                } else {
+                    UpdateState.Failed(error.message ?: "Could not reach the update service.")
+                }
+            }
+        }
+    }
 
-            if (result.isFailure) {
-                updateState = if (silent) {
-                    UpdateState.Idle
-                } else {
-                    UpdateState.Failed(result.exceptionOrNull()?.message ?: "Could not reach the update service.")
-                }
-                return@launch
-            }
-            if (release == null) {
-                updateState = if (silent) {
-                    UpdateState.Idle
-                } else {
-                    UpdateState.UpToDate(
-                        currentVersion = currentVersion,
-                        latestTag = null,
-                        message = "No updates have been published yet. New builds will appear here.",
-                    )
-                }
-                return@launch
-            }
-            if (!UpdateManager.isUpdateAvailable(currentVersion, release.tagName)) {
-                updateState = if (silent) {
-                    UpdateState.Idle
-                } else {
-                    UpdateState.UpToDate(
-                        currentVersion = currentVersion,
-                        latestTag = release.tagName,
-                        message = "You're on the newest published build (${release.tagName}).",
-                    )
-                }
-                return@launch
-            }
+    private suspend fun runUpdateCheck(silent: Boolean, autoDownload: Boolean) {
+        if (!silent) updateState = UpdateState.Checking
+        val app = getApplication<Application>()
+        val currentVersion = BuildConfig.VERSION_NAME
+        val result = withContext(Dispatchers.IO) { UpdateManager.fetchLatestRelease() }
+        val release = result.getOrNull()
 
-            val compatibility = UpdateManager.compatibilityNote(release, BuildConfig.DEBUG)
-            if (compatibility != null) {
-                // A silent background check must not surface a confusing "Release found"
-                // warning for an APK from the other install channel (debug vs release).
-                updateState = if (silent) {
-                    UpdateState.Idle
-                } else {
-                    UpdateState.Available(release, installable = false, note = compatibility)
-                }
-                return@launch
+        if (result.isFailure) {
+            updateState = if (silent) {
+                UpdateState.Idle
+            } else {
+                UpdateState.Failed(result.exceptionOrNull()?.message ?: "Could not reach the update service.")
             }
-
-            val existing = withContext(Dispatchers.IO) {
-                runCatching { UpdateManager.downloadedApkFor(app, release) }.getOrNull()
-            }
-            if (existing != null) {
-                updateState = UpdateState.ReadyToInstall(
-                    release = release,
-                    apkPath = existing.absolutePath,
-                    needsInstallPermission = !UpdateManager.canRequestPackageInstalls(app),
+            return
+        }
+        if (release == null) {
+            updateState = if (silent) {
+                UpdateState.Idle
+            } else {
+                UpdateState.UpToDate(
+                    currentVersion = currentVersion,
+                    latestTag = null,
+                    message = "No updates have been published yet. New builds will appear here.",
                 )
-                return@launch
             }
+            return
+        }
+        if (!UpdateManager.isUpdateAvailable(currentVersion, release.tagName)) {
+            updateState = if (silent) {
+                UpdateState.Idle
+            } else {
+                UpdateState.UpToDate(
+                    currentVersion = currentVersion,
+                    latestTag = release.tagName,
+                    message = "You're on the newest published build (${release.tagName}).",
+                )
+            }
+            return
+        }
 
-            updateState = UpdateState.Available(release, installable = true)
-            if (autoDownload && autoDownloadUpdates) {
-                performDownload(release)
+        val compatibility = UpdateManager.compatibilityNote(release, BuildConfig.DEBUG)
+        if (compatibility != null) {
+            // A silent background check must not surface a confusing "Release found"
+            // warning for an APK from the other install channel (debug vs release).
+            updateState = if (silent) {
+                UpdateState.Idle
+            } else {
+                UpdateState.Available(release, installable = false, note = compatibility)
             }
+            return
+        }
+
+        val existing = withContext(Dispatchers.IO) {
+            runCatching { UpdateManager.downloadedApkFor(app, release) }.getOrNull()
+        }
+        if (existing != null) {
+            updateState = UpdateState.ReadyToInstall(
+                release = release,
+                apkPath = existing.absolutePath,
+                needsInstallPermission = !UpdateManager.canRequestPackageInstalls(app),
+            )
+            return
+        }
+
+        updateState = UpdateState.Available(release, installable = true)
+        if (autoDownload && autoDownloadUpdates) {
+            performDownload(release)
         }
     }
 

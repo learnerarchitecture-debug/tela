@@ -13,6 +13,35 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha04] - 2026-12-24
+
+Setup-flow hardening release: the "Allow SMS permissions" and "Set Tela as default
+SMS app" buttons can no longer take the app down, and Android's own Default apps
+screen is now a first-class fallback whenever the in-app role dialog is unavailable
+or ignored.
+
+### Fixed
+
+- **Crash after "Allow SMS permissions".** The permission callback now refreshes
+  state inside a guard, so a failure in the system dialog, a revoked permission or
+  an OEM permission-controller quirk shows a message instead of crashing. If the
+  dialog could not be opened at all, Tela offers the app's permission screen.
+- **Dead "Set Tela as default SMS app" button.** When `RoleManager` is missing,
+  the role is unavailable, the request intent cannot be launched or the dialog
+  closes without granting the role, Tela now falls back to Android's Default apps
+  settings (and app details on older phones) and tells the user what happened. A
+  new "Open Android Default apps" button gives the same route directly.
+- **Launch overlay.** If the intro animation is interrupted, the overlay always
+  hands off (and a hard 4.5s cap guarantees it can never block taps).
+- Inbox draft merge now de-duplicates conversation ids before handing them to the
+  list, so a duplicate key can never crash the inbox.
+- Inbox sorting is O(n) instead of O(n²) per keystroke on large inboxes.
+
+### Changed
+
+- Remaining unguarded preference writes, automation jobs, update checks, clipboard
+  clearing and lifecycle/resume callbacks are all failure-isolated.
+
 ## [3.0.0-alpha03] - 2026-12-23
 
 Stability release focused on the two most reported problems: crashes around becoming the

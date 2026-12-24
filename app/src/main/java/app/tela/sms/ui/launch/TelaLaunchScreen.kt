@@ -54,11 +54,15 @@ fun TelaLaunchScreen(
     val time = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        time.animateTo(
-            targetValue = LaunchIntroDuration,
-            animationSpec = tween(durationMillis = 2150, easing = LinearEasing),
-        )
-        onFinished()
+        try {
+            time.animateTo(
+                targetValue = LaunchIntroDuration,
+                animationSpec = tween(durationMillis = 2150, easing = LinearEasing),
+            )
+        } finally {
+            // Never let the launch overlay hold the UI if the animation is interrupted.
+            onFinished()
+        }
     }
 
     val t = time.value

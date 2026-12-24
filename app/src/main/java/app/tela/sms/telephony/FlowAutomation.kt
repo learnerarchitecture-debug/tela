@@ -58,13 +58,15 @@ object FlowAutomation {
      * Catches up after a reboot or delayed alarm: deletes verification codes older
      * than the configured Flow interval when Tela opens. Nothing newer is touched.
      */
-    fun cleanupExpiredOtps(context: Context, shieldEnabled: Boolean): Int {
+    fun cleanupExpiredOtps(context: Context, shieldEnabled: Boolean): Int = runCatching {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-        val minutes = prefs.getInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, 0)
-        if (minutes <= 0) return 0
+        val minutes = runCatching {
+            prefs.getInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, 0)
+        }.getOrDefault(0)
+        if (minutes <= 0) return@runCatching 0
         if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
-            return 0
+            return@runCatching 0
         }
         val cutoff = System.currentTimeMillis() - minutes * 60_000L
         val result = TelephonyRepository.deleteIncomingByCategory(
@@ -74,8 +76,8 @@ object FlowAutomation {
             beforeMs = cutoff,
         )
         if (result.messagesDeleted > 0) TelephonyEvents.notifyChanged()
-        return result.messagesDeleted
-    }
+        result.messagesDeleted
+    }.getOrDefault(0)
 
     // ---- Scheduled send ----
 
@@ -112,29 +114,31 @@ object FlowAutomation {
     /** Fired by [FlowActionReceiver] when a scheduled message's alarm goes off. */
     @Synchronized
     fun deliverScheduled(context: Context, id: String) {
-        val app = context.applicationContext
-        val message = ScheduledStore.get(app, id) ?: return
-        if (message.status != ScheduledStatus.PENDING) return
-        if (message.sendAtEpochMs > System.currentTimeMillis() + DUE_GRACE_MS) {
-            // Alarm fired early: keep the message pending and try again at the right time.
-            scheduleMessageSend(app, message)
-            return
+        runCatching {
+            val app = context.applicationContext
+            val message = ScheduledStore.get(app, id) ?: return@runCatching
+            if (message.status != ScheduledStatus.PENDING) return@runCatching
+            if (message.sendAtEpochMs > System.currentTimeMillis() + DUE_GRACE_MS) {
+                // Alarm fired early: keep the message pending and try again at the right time.
+                scheduleMessageSend(app, message)
+                return@runCatching
+            }
+            if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
+                // Stay PENDING so the next app resume can retry once Tela has the SMS role again.
+                return@runCatching
+            }
+            val sent = runCatching {
+                TelephonyRepository.sendSms(
+                    context = app,
+                    address = message.address,
+                    body = message.body,
+                    existingThreadId = null,
+                    requestedSubscriptionId = message.subscriptionId,
+                )
+            }.isSuccess
+            ScheduledStore.updateStatus(app, id, if (sent) ScheduledStatus.SENT else ScheduledStatus.FAILED)
+            TelephonyEvents.notifyChanged()
         }
-        if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
-            // Stay PENDING so the next app resume can retry once Tela has the SMS role again.
-            return
-        }
-        val sent = runCatching {
-            TelephonyRepository.sendSms(
-                context = app,
-                address = message.address,
-                body = message.body,
-                existingThreadId = null,
-                requestedSubscriptionId = message.subscriptionId,
-            )
-        }.isSuccess
-        ScheduledStore.updateStatus(app, id, if (sent) ScheduledStatus.SENT else ScheduledStatus.FAILED)
-        TelephonyEvents.notifyChanged()
     }
 
     /**
@@ -142,12 +146,12 @@ object FlowAutomation {
      * after Doze, a reboot or the app being closed when an alarm was due.
      */
     @Synchronized
-    fun deliverDueScheduled(context: Context): Int {
+    fun deliverDueScheduled(context: Context): Int = runCatching {
         val app = context.applicationContext
         val pending = ScheduledStore.pending(app)
-        if (pending.isEmpty()) return 0
+        if (pending.isEmpty()) return@runCatching 0
         if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
-            return 0
+            return@runCatching 0
         }
         val now = System.currentTimeMillis()
         var delivered = 0
@@ -173,26 +177,28 @@ object FlowAutomation {
             }
         }
         if (delivered > 0) TelephonyEvents.notifyChanged()
-        return delivered
-    }
+        delivered
+    }.getOrDefault(0)
 
     // ---- Auto-clean by age/category ----
 
-    fun autoCleanDays(context: Context, category: TelaCategory): Int {
+    fun autoCleanDays(context: Context, category: TelaCategory): Int = runCatching {
         val prefs = context.applicationContext
             .getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-        return prefs.getInt(TelaPrefs.autoCleanKey(category.name), 0).coerceAtLeast(0)
-    }
+        runCatching {
+            prefs.getInt(TelaPrefs.autoCleanKey(category.name), 0)
+        }.getOrDefault(0).coerceAtLeast(0)
+    }.getOrDefault(0)
 
     /**
      * Deletes incoming messages older than the chosen number of days for OTP,
      * Transactions, Promotions and Spam. Personal messages are never touched, and
      * non-OTP categories need Shield enabled (mirrors Clean Slate).
      */
-    fun cleanupExpiredByAge(context: Context, shieldEnabled: Boolean): Int {
+    fun cleanupExpiredByAge(context: Context, shieldEnabled: Boolean): Int = runCatching {
         val app = context.applicationContext
         if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
-            return 0
+            return@runCatching 0
         }
         val now = System.currentTimeMillis()
         var total = 0
@@ -210,8 +216,8 @@ object FlowAutomation {
             if (result != null) total += result.messagesDeleted
         }
         if (total > 0) TelephonyEvents.notifyChanged()
-        return total
-    }
+        total
+    }.getOrDefault(0)
 
     // ---- Daily digest ----
 
@@ -255,20 +261,30 @@ object FlowAutomation {
      * hour has passed. Never includes message bodies, so hide-preview is always honored.
      */
     @Synchronized
-    fun postDigestIfDue(context: Context): Boolean {
+    fun postDigestIfDue(context: Context): Boolean = runCatching {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, false)) return false
-        val hour = prefs.getInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, 18).coerceIn(0, 23)
-        if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < hour) return false
+        val digestEnabled = runCatching {
+            prefs.getBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, false)
+        }.getOrDefault(false)
+        if (!digestEnabled) return@runCatching false
+        val hour = runCatching {
+            prefs.getInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, 18)
+        }.getOrDefault(18).coerceIn(0, 23)
+        if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < hour) return@runCatching false
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        if (prefs.getString(TelaPrefs.KEY_FLOW_LAST_DIGEST_DATE, "") == today) return false
+        val lastDigest = runCatching {
+            prefs.getString(TelaPrefs.KEY_FLOW_LAST_DIGEST_DATE, "")
+        }.getOrDefault("")
+        if (lastDigest == today) return@runCatching false
         if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
-            return false
+            return@runCatching false
         }
-        val shieldEnabled = prefs.getBoolean(TelaPrefs.KEY_SHIELD_ENABLED, true)
+        val shieldEnabled = runCatching {
+            prefs.getBoolean(TelaPrefs.KEY_SHIELD_ENABLED, true)
+        }.getOrDefault(true)
         val conversations = runCatching { TelephonyRepository.loadConversations(app, shieldEnabled) }
-            .getOrNull() ?: return false
+            .getOrNull() ?: return@runCatching false
         val unread = conversations.sumOf { it.unreadCount }
         val flagged = conversations.sumOf { conversation ->
             conversation.messages.count { message ->
@@ -281,14 +297,14 @@ object FlowAutomation {
                 !message.isOutgoing && message.isUnread && message.category == TelaCategory.OTP
             }
         }
-        prefs.edit().putString(TelaPrefs.KEY_FLOW_LAST_DIGEST_DATE, today).apply()
+        runCatching { prefs.edit().putString(TelaPrefs.KEY_FLOW_LAST_DIGEST_DATE, today).apply() }
         if (unread <= 0 && flagged <= 0 && otps <= 0) {
             scheduleDailyDigest(app, hour)
-            return false
+            return@runCatching false
         }
         NotificationHelper.notifyDigest(app, unread, flagged, otps)
         // Keep tomorrow's alarm scheduled even if this run came from app-open catch-up.
         scheduleDailyDigest(app, hour)
-        return true
-    }
+        true
+    }.getOrDefault(false)
 }

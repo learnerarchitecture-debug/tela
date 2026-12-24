@@ -89,6 +89,10 @@ fun InboxScreen(
             conversation.threadId?.let { it !in archivedIds } ?: true
         }
     }
+    // Position lookup map: sorting by indexOf on a big inbox is O(n²) per keystroke.
+    val inboxPosition = remember(allConversations.toList()) {
+        allConversations.withIndex().associate { it.value.id to it.index }
+    }
     val filteredConversations = remember(
         allConversations.toList(),
         selectedFilter,
@@ -119,7 +123,7 @@ fun InboxScreen(
             }
             .sortedWith(
                 compareByDescending<Conversation> { it.isPinned }
-                    .thenBy { allConversations.indexOf(it) },
+                    .thenBy { inboxPosition[it.id] ?: Int.MAX_VALUE },
             )
     }
 
