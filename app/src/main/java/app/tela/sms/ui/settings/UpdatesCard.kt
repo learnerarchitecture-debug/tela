@@ -136,6 +136,24 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                     color = scheme.onSurfaceVariant,
                     lineHeight = 18.sp,
                 )
+                val skipped = viewModel.skippedUpdateTag
+                if (skipped != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    NoteBox(
+                        text = "You skipped $skipped. A newer build will be offered automatically, " +
+                            "or tap Check for updates to install it now.",
+                        icon = Icons.Rounded.SystemUpdate,
+                        tint = scheme.secondary,
+                        container = scheme.surfaceContainerHigh,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = viewModel::clearSkippedUpdate,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Offer the skipped version again")
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedButton(
                     onClick = viewModel::checkForUpdates,
@@ -223,17 +241,22 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                         Text("Download update", style = MaterialTheme.typography.labelLarge)
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    TextButton(
-                        onClick = { openUrl(context, state.release.htmlUrl) },
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        Text("View release page")
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
+                        TextButton(onClick = { openUrl(context, state.release.htmlUrl) }) {
+                            Text("View release page")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                        TextButton(onClick = { viewModel.skipUpdate(state.release.tagName) }) {
+                            Text("Skip this version")
+                        }
                     }
                 } else {
                     OutlinedButton(
@@ -356,6 +379,12 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                         Text("Release notes")
                     }
                 }
+                TextButton(
+                    onClick = { viewModel.skipUpdate(state.release.tagName) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Skip this version")
+                }
             }
 
             is UpdateState.Failed -> {
@@ -379,6 +408,13 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Try again")
                 }
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(
+                    onClick = viewModel::dismissUpdateFailure,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Dismiss")
+                }
             }
         }
 
@@ -387,7 +423,8 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
         ToggleRow(
             icon = Icons.Rounded.CloudDownload,
             title = "Automatic updates",
-            subtitle = "Check on launch and every 6 hours, then download newer builds. Android still asks before installing.",
+            subtitle = "Check at most every 6 hours and download newer builds. You can skip any " +
+                "version; Android still asks before installing.",
             checked = viewModel.autoDownloadUpdates,
             onCheckedChange = viewModel::updateAutoDownloadSetting,
         )

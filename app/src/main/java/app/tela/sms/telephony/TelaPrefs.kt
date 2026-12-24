@@ -6,6 +6,9 @@ object TelaPrefs {
     const val KEY_ONBOARDED = "onboarded_v1"
     const val KEY_AUTO_DOWNLOAD_UPDATES = "auto_download_updates"
     const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+
+    /** Release tag the user chose to skip; auto-checks stay quiet until something newer ships. */
+    const val KEY_SKIPPED_UPDATE_TAG = "update_skipped_tag"
     const val KEY_SHIELD_ENABLED = "shield_enabled"
     const val KEY_HIDE_OTP_LOCK = "hide_otp_on_lock_screen"
     const val KEY_HIDE_PREVIEW = "hide_notification_content"

@@ -13,6 +13,32 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha05] - 2026-12-24
+
+Update-channel release: an available update can no longer nag or pile up. You can
+skip a version, dismiss a failed check, and automatic checks are throttled so
+opening the app never hammers the network.
+
+### Fixed
+
+- **Updates could not be dismissed.** When a new release was published, the silent
+  auto-check found it and (with "Automatic updates" on) downloaded it into a
+  "Ready to install" state that had no skip or dismiss — it sat there and
+  re-offered itself. Both "Update available" and "Ready to install" now have a
+  **Skip this version** action.
+- **Launch check had no throttle.** Every cold start fired an update network
+  request. Automatic checks (launch and resume) are now throttled to at most once
+  every 6 hours.
+- **Failed checks could not be cleared.** A failed update check now has a
+  **Dismiss** action.
+
+### Changed
+
+- A skipped version stays quiet on automatic checks; any newer release is offered
+  again automatically, and a manual "Check for updates" always shows what is
+  available. The Settings card shows when a version is skipped and can re-offer it.
+- `versionCode` 15 -> 16, `versionName` `3.0.0-alpha04` -> `3.0.0-alpha05`.
+
 ## [3.0.0-alpha04] - 2026-12-24
 
 Setup-flow hardening release: the "Allow SMS permissions" and "Set Tela as default

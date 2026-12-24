@@ -1,10 +1,13 @@
 # Tela v3.0 — Feature Proposals
 
-> **Status: in progress.** `3.0.0-alpha04` is a setup-flow hardening release: the
-> permission and default-SMS-app buttons can no longer crash the app, a new
-> "Open Android Default apps" fallback opens Android's own settings screen when the
-> in-app role dialog is unavailable or silently ignored, and every remaining
-> unguarded preference write and background job is failure-isolated.
+> **Status: in progress.** `3.0.0-alpha05` is an update-channel release: an
+> available update can no longer nag or pile up — you can skip a version, dismiss a
+> failed check, and automatic checks are throttled to at most once every 6 hours.
+> `3.0.0-alpha04` was a setup-flow hardening release: the permission and
+> default-SMS-app buttons can no longer crash the app, a new "Open Android Default
+> apps" fallback opens Android's own settings screen when the in-app role dialog is
+> unavailable or silently ignored, and every remaining unguarded preference write
+> and background job is failure-isolated.
 > `3.0.0-alpha03` hardened default-SMS-app crash paths end to end (stores,
 > receivers, inbox loading, notifications are failure-isolated) and separated
 > debug/release update channels ("Tela debug" label, no misleading silent-check

@@ -128,6 +128,9 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     private fun prefLong(key: String, default: Long): Long =
         runCatching { prefs.getLong(key, default) }.getOrDefault(default)
 
+    private fun prefString(key: String, default: String?): String? =
+        runCatching { prefs.getString(key, default) }.getOrDefault(default)
+
     /** Persisting a setting must never crash the app (disk full, read-only storage, OEM quirks). */
     private fun writePrefs(block: SharedPreferences.Editor.() -> Unit) {
         runCatching {
@@ -206,6 +209,17 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Current state of the update channel shown in Settings. */
     var updateState by mutableStateOf<UpdateState>(UpdateState.Idle)
+        private set
+
+    /**
+     * Release tag the user explicitly skipped. Silent auto-checks stay quiet while this
+     * is the newest release, so an update can never nag or block the app. A manual
+     * "Check for updates" always shows what is available, and any release newer than the
+     * skipped tag is offered again automatically.
+     */
+    var skippedUpdateTag by mutableStateOf(
+        prefString(TelaPrefs.KEY_SKIPPED_UPDATE_TAG, null),
+    )
         private set
 
     // ---- Security & Tela Flow state ----
@@ -425,11 +439,9 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         if (hasOnboarded && autoDownloadUpdates && !isLocked) {
-            val lastCheck = prefLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
-            if (System.currentTimeMillis() - lastCheck > AUTO_UPDATE_RECHECK_MS) {
-                autoUpdateCheckStarted = false
-                runCatching { autoCheckForUpdates() }
-            }
+            // autoCheckForUpdates applies the 6-hour throttle and the skip itself.
+            autoUpdateCheckStarted = false
+            runCatching { autoCheckForUpdates() }
         }
     }
 
@@ -2266,18 +2278,48 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
      * updates are enabled this checks the update channel silently, downloads a newer
      * compatible APK and leaves it ready for Android's install confirmation. Errors
      * stay invisible until the user asks.
+     *
+     * The check is throttled to [AUTO_UPDATE_RECHECK_MS] so opening the app never fires
+     * a network request more than once per window, and a version the user skipped is
+     * left alone until something newer ships.
      */
     fun autoCheckForUpdates() {
         if (autoUpdateCheckStarted) return
         autoUpdateCheckStarted = true
         if (!autoDownloadUpdates) return
+        val lastCheck = prefLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
+        if (System.currentTimeMillis() - lastCheck < AUTO_UPDATE_RECHECK_MS) return
         startUpdateCheck(silent = true, autoDownload = true)
     }
 
-    /** Manual "Check for updates" from Settings. */
+    /** Manual "Check for updates" from Settings. Always shows what is available. */
     fun checkForUpdates() {
         autoUpdateCheckStarted = true
         startUpdateCheck(silent = false, autoDownload = true)
+    }
+
+    /**
+     * Remembers that the user does not want [tag] right now. Silent auto-checks stay
+     * quiet while it is the newest release; a manual check still shows it, and any
+     * newer release is offered again. This is what keeps an update from nagging.
+     */
+    fun skipUpdate(tag: String) {
+        if (tag.isBlank()) return
+        skippedUpdateTag = tag
+        writePrefs { putString(TelaPrefs.KEY_SKIPPED_UPDATE_TAG, tag) }
+        updateState = UpdateState.Idle
+        actionNotice = "Skipped $tag. Check for updates anytime to install it later."
+    }
+
+    /** Clears a previous skip so the next auto-check offers updates again. */
+    fun clearSkippedUpdate() {
+        skippedUpdateTag = null
+        writePrefs { remove(TelaPrefs.KEY_SKIPPED_UPDATE_TAG) }
+    }
+
+    /** Clears a failed update check so the card returns to its neutral state. */
+    fun dismissUpdateFailure() {
+        if (updateState is UpdateState.Failed) updateState = UpdateState.Idle
     }
 
     /** Starts downloading the currently available release. */
@@ -2378,6 +2420,20 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     message = "You're on the newest published build (${release.tagName}).",
                 )
             }
+            return
+        }
+
+        // A release newer than the one the user skipped: drop the stale skip so the
+        // new build is offered again on the next check.
+        val skipped = skippedUpdateTag
+        if (skipped != null && skipped != release.tagName) {
+            clearSkippedUpdate()
+        }
+        // Silent checks respect an explicit skip: stay quiet while the skipped tag is
+        // still the newest release, so an update can never nag or block the app. A
+        // manual "Check for updates" always shows what is available.
+        if (silent && skipped == release.tagName) {
+            updateState = UpdateState.Idle
             return
         }
 
