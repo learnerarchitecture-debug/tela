@@ -1,6 +1,45 @@
 package app.tela.sms.data
 
 /**
+ * How eagerly Tela Shield flags a message. Thresholds shift together so the
+ * user can trade false positives for fewer missed risks without any cloud model.
+ */
+enum class ShieldSensitivity(
+    val key: String,
+    val label: String,
+    val description: String,
+    val fraudDelta: Int,
+    val spamDelta: Int,
+) {
+    LOW(
+        key = "low",
+        label = "Low",
+        description = "Fewer alerts: only high-confidence fraud and spam are flagged.",
+        fraudDelta = 20,
+        spamDelta = 15,
+    ),
+    BALANCED(
+        key = "balanced",
+        label = "Balanced",
+        description = "Recommended: flags strong fraud and spam signals.",
+        fraudDelta = 0,
+        spamDelta = 0,
+    ),
+    STRICT(
+        key = "strict",
+        label = "Strict",
+        description = "More alerts: flags weaker risk signals too, so expect more false positives.",
+        fraudDelta = -15,
+        spamDelta = -12,
+    );
+
+    companion object {
+        fun fromKey(raw: String?): ShieldSensitivity =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: BALANCED
+    }
+}
+
+/**
  * Tela Shield — on-device classifier.
  *
  * Deterministic rules inspect the sender header and message text locally and
@@ -184,7 +223,10 @@ object ShieldEngine {
         body: String,
         isContact: Boolean = false,
         adaptive: AdaptiveShieldProfile = AdaptiveShieldProfile.EMPTY,
+        sensitivity: ShieldSensitivity = ShieldSensitivity.BALANCED,
     ): ShieldVerdict {
+        val fraudThreshold = FRAUD_THRESHOLD + sensitivity.fraudDelta
+        val spamThreshold = SPAM_THRESHOLD + sensitivity.spamDelta
         val text = body.lowercase()
         val reasons = mutableListOf<String>()
         var fraudScore = 0
@@ -271,7 +313,7 @@ object ShieldEngine {
             reasons += adaptiveAdjustment.positiveReasons
         }
 
-        if (effectiveFraudScore >= FRAUD_THRESHOLD) {
+        if (effectiveFraudScore >= fraudThreshold) {
             val ordered = (
                 listOf("Shortened link", "APK install link", "Unknown sender") + reasons
                 ).filter { it in reasons }.distinct()
@@ -323,7 +365,7 @@ object ShieldEngine {
         if (matchedSpam.isNotEmpty() || promoHeader) {
             val spamDelta = adaptiveAdjustment.total
             val effectiveSpamScore = (spamScore + spamDelta).coerceAtLeast(0)
-            if (effectiveSpamScore >= SPAM_THRESHOLD) {
+            if (effectiveSpamScore >= spamThreshold) {
                 val spamReasons = buildList {
                     if (matchedSpam.any { it.first in setOf("won", "winner", "congratulations", "cash prize", "lottery", "lucky draw") }) {
                         add("Prize or winner claim")

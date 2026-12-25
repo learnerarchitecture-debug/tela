@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tela.sms.data.Conversation
+import app.tela.sms.data.ShieldDigest
+import app.tela.sms.data.ShieldSensitivity
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.ui.TelaViewModel
 import app.tela.sms.ui.components.CategoryBadge
@@ -125,6 +128,14 @@ fun ShieldScreen(
 
         item(key = "adaptive") {
             AdaptiveLearningCard(viewModel = viewModel)
+        }
+
+        item(key = "sensitivity") {
+            ShieldSensitivityCard(viewModel = viewModel)
+        }
+
+        item(key = "digest") {
+            ShieldDigestCard(viewModel = viewModel, conversations = conversations)
         }
 
         item(key = "flagged-title") {
@@ -830,6 +841,133 @@ private fun AdaptiveLearningCard(viewModel: TelaViewModel) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ShieldSensitivityCard(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    val current = viewModel.shieldSensitivity
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Shield sensitivity",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "How eagerly Shield flags suspicious SMS on this phone. Changing it re-checks your " +
+                    "stored messages locally; nothing is uploaded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ShieldSensitivity.entries.forEach { option ->
+                    val selected = option == current
+                    Surface(
+                        onClick = { viewModel.updateShieldSensitivity(option) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) scheme.primary else scheme.surfaceContainerLow,
+                        contentColor = if (selected) scheme.onPrimary else scheme.onSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f),
+                        ),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = current.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShieldDigestCard(
+    viewModel: TelaViewModel,
+    conversations: List<Conversation>,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val enabled = viewModel.shieldDigestEnabled
+    val stats = ShieldDigest.stats(conversations, System.currentTimeMillis())
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Weekly Shield digest",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "A count-only notification, at most once a week.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { viewModel.updateShieldDigestEnabled(it) },
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Last 7 days on this phone",
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = ShieldDigest.summaryText(stats),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Counts only - no message bodies, sender names or OTP digits. 0 sent to cloud. " +
+                    "When on, Tela posts one summary per week after a local Monday morning alarm " +
+                    "(inexact, so it may arrive later) or the next time you open Tela.",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
         }
     }
 }

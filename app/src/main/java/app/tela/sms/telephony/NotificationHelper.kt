@@ -14,6 +14,9 @@ import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import app.tela.sms.MainActivity
 import app.tela.sms.R
+import app.tela.sms.data.OtpExtractor
+import app.tela.sms.data.ShieldDigest
+import app.tela.sms.data.ShieldDigestStats
 import app.tela.sms.data.TelaCategory
 
 /** Real incoming SMS/MMS notifications with OTP and preview masking controls. */
@@ -22,8 +25,12 @@ object NotificationHelper {
     const val CHANNEL_MESSAGES = "tela_messages"
     const val CHANNEL_MMS = "tela_mms"
     const val CHANNEL_AUTOMATION = "tela_automation"
+    const val CHANNEL_REMINDERS = "tela_reminders"
+    const val CHANNEL_SHIELD = "tela_shield"
     private const val MMS_NOTIFICATION_ID = 0x7f0f0001
     private const val DIGEST_NOTIFICATION_ID = 0x7f0f0002
+    private const val SHIELD_DIGEST_NOTIFICATION_ID = 0x7f0f0003
+    private const val REMINDER_NOTIFICATION_BASE = 0x7f100000
     private const val BRAND_INDIGO = 0xFF292EA6.toInt()
 
     fun ensureChannels(context: Context) {
@@ -51,9 +58,25 @@ object NotificationHelper {
             ).apply {
                 description = "Flow rule alerts and the daily digest"
             }
+            val reminders = NotificationChannel(
+                CHANNEL_REMINDERS,
+                "Message reminders",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Reminders you set for a conversation"
+            }
+            val shield = NotificationChannel(
+                CHANNEL_SHIELD,
+                "Tela Shield",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Count-only weekly Shield digest"
+            }
             manager.createNotificationChannel(messages)
             manager.createNotificationChannel(mms)
             manager.createNotificationChannel(automation)
+            manager.createNotificationChannel(reminders)
+            manager.createNotificationChannel(shield)
         }
     }
 
@@ -145,6 +168,30 @@ object NotificationHelper {
                 .setWhen(timestamp)
                 .build()
             builder.setPublicVersion(publicVersion)
+        }
+
+        // OTP one-tap copy: opens Tela so the clipboard write happens in the foreground
+        // (Android 10+ blocks background clipboard access) and arms the clipboard guard.
+        val otpCode = if (category == TelaCategory.OTP) OtpExtractor.codeFrom(body) else null
+        if (otpCode != null) {
+            val copyIntent = Intent(context, MainActivity::class.java).apply {
+                action = TelaIntentRouter.ACTION_COPY_OTP
+                putExtra(TelaIntentRouter.EXTRA_OTP_CODE, otpCode)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val copyPendingIntent = PendingIntent.getActivity(
+                context,
+                notificationId(threadId) * 41 + 11,
+                copyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.ic_stat_tela,
+                    "Copy OTP",
+                    copyPendingIntent,
+                ),
+            )
         }
 
         // Inline reply: only real phone numbers with personal messages get a reply box.
@@ -357,6 +404,128 @@ object NotificationHelper {
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(DIGEST_NOTIFICATION_ID, notification) }
     }
+
+    /** Count-only weekly Shield digest notification. Never includes bodies or sender names. */
+    @SuppressLint("MissingPermission")
+    fun notifyShieldDigest(context: Context, stats: ShieldDigestStats) {
+        runCatching {
+            if (!TelephonyPermissions.canPostNotifications(context)) return
+            ensureChannels(context)
+            val summary = ShieldDigest.summaryText(stats)
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                SHIELD_DIGEST_NOTIFICATION_ID,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_SHIELD)
+                .setSmallIcon(R.drawable.ic_stat_tela)
+                .setColor(BRAND_INDIGO)
+                .setContentTitle("Tela Shield weekly digest")
+                .setContentText(summary)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .build()
+            NotificationManagerCompat.from(context)
+                .notify(SHIELD_DIGEST_NOTIFICATION_ID, notification)
+        }
+    }
+
+    /** Reminder notification with Done and Snooze 10 min actions. */
+    @SuppressLint("MissingPermission")
+    fun notifyReminder(context: Context, reminder: MessageReminder) {
+        runCatching {
+            if (!TelephonyPermissions.canPostNotifications(context)) return
+            ensureChannels(context)
+            val app = context.applicationContext
+            val label = reminder.label.ifBlank { "Message reminder" }
+            val contentIntent = if (reminder.threadId > 0L) {
+                openThreadPendingIntent(app, reminder.threadId)
+            } else {
+                val launchIntent = Intent(app, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                PendingIntent.getActivity(
+                    app,
+                    reminderNotificationId(reminder.id),
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
+            val doneIntent = reminderActionPendingIntent(
+                app,
+                ReminderActionReceiver.ACTION_REMINDER_DONE,
+                reminder.id,
+            )
+            val snoozeIntent = reminderActionPendingIntent(
+                app,
+                ReminderActionReceiver.ACTION_REMINDER_SNOOZE,
+                reminder.id,
+            )
+            val notification = NotificationCompat.Builder(app, CHANNEL_REMINDERS)
+                .setSmallIcon(R.drawable.ic_stat_tela)
+                .setColor(BRAND_INDIGO)
+                .setContentTitle("Message reminder")
+                .setContentText(label)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText("$label\nTap to open Tela. This reminder is stored only on this phone."),
+                )
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .addAction(
+                    NotificationCompat.Action(
+                        R.drawable.ic_stat_tela,
+                        "Snooze 10 min",
+                        snoozeIntent,
+                    ),
+                )
+                .addAction(
+                    NotificationCompat.Action(
+                        R.drawable.ic_stat_tela,
+                        "Done",
+                        doneIntent,
+                    ),
+                )
+                .build()
+            NotificationManagerCompat.from(app)
+                .notify(reminderNotificationId(reminder.id), notification)
+        }
+    }
+
+    fun cancelReminder(context: Context, id: String) {
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext)
+                .cancel(reminderNotificationId(id))
+        }
+    }
+
+    private fun reminderActionPendingIntent(
+        context: Context,
+        action: String,
+        id: String,
+    ): PendingIntent {
+        val intent = Intent(context, ReminderActionReceiver::class.java).apply {
+            this.action = action
+            putExtra(ReminderScheduler.EXTRA_REMINDER_ID, id)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            reminderNotificationId(id) + action.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun reminderNotificationId(id: String): Int =
+        REMINDER_NOTIFICATION_BASE or (id.hashCode() and 0x0000FFFF)
 
     fun cancel(context: Context, threadId: Long) {
         runCatching { NotificationManagerCompat.from(context).cancel(notificationId(threadId)) }

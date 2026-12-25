@@ -25,6 +25,10 @@ data class TelaIntentRequest(
     val threadId: Long? = null,
     val address: String? = null,
     val body: String? = null,
+    /** OTP quick-action: copy this code once Tela is unlocked and in the foreground. */
+    val copyOtp: String? = null,
+    /** Emergency lock Quick Settings tile: lock Tela immediately. */
+    val emergencyLock: Boolean = false,
 )
 
 /**
@@ -34,6 +38,9 @@ data class TelaIntentRequest(
 object TelaIntentRouter {
 
     const val EXTRA_OPEN_THREAD_ID = "app.tela.sms.extra.OPEN_THREAD_ID"
+    const val ACTION_COPY_OTP = "app.tela.sms.action.COPY_OTP"
+    const val ACTION_EMERGENCY_LOCK = "app.tela.sms.action.EMERGENCY_LOCK"
+    const val EXTRA_OTP_CODE = "app.tela.sms.extra.OTP_CODE"
 
     private val _requests = MutableStateFlow<TelaIntentRequest?>(null)
     val requests: StateFlow<TelaIntentRequest?> = _requests.asStateFlow()
@@ -49,6 +56,12 @@ object TelaIntentRouter {
     }
 
     private fun parse(intent: Intent): TelaIntentRequest? {
+        if (intent.action == ACTION_EMERGENCY_LOCK) return TelaIntentRequest(emergencyLock = true)
+        if (intent.action == ACTION_COPY_OTP) {
+            val code = intent.getStringExtra(EXTRA_OTP_CODE)?.filter(Char::isDigit)
+            if (code.isNullOrBlank()) return null
+            return TelaIntentRequest(copyOtp = code)
+        }
         val threadId = intent.getLongExtra(EXTRA_OPEN_THREAD_ID, -1L)
         if (threadId > 0L) return TelaIntentRequest(threadId = threadId)
 

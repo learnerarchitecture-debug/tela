@@ -7,12 +7,14 @@ import android.content.SharedPreferences
 import android.provider.Telephony
 import app.tela.sms.data.AdaptiveShieldProfile
 import app.tela.sms.data.ShieldEngine
+import app.tela.sms.data.ShieldSensitivity
 import app.tela.sms.data.ShieldVerdict
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.telephony.automation.CategoryDndStore
 import app.tela.sms.telephony.automation.CategoryOverrideStore
 import app.tela.sms.telephony.automation.ContactDndStore
 import app.tela.sms.telephony.automation.FlowEngine
+import app.tela.sms.widget.TelaWidgetProvider
 import java.util.Calendar
 
 /**
@@ -62,6 +64,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             runCatching {
                 processIncoming(app, rowId, address, body, timestamp, subscriptionId)
             }
+            runCatching { TelaWidgetProvider.refreshAsync(app) }
         } catch (error: Exception) {
             // Never let an incoming SMS crash the default SMS app process.
         }
@@ -79,6 +82,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             app.getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
         }.getOrNull()
         val shieldEnabled = prefs.safeBoolean(TelaPrefs.KEY_SHIELD_ENABLED, true)
+        val sensitivity = ShieldSensitivity.fromKey(prefs.safeString(TelaPrefs.KEY_SHIELD_SENSITIVITY))
         val hidePreview = prefs.safeBoolean(TelaPrefs.KEY_HIDE_PREVIEW, true)
         val maskOtp = prefs.safeBoolean(TelaPrefs.KEY_HIDE_OTP_LOCK, true)
 
@@ -94,6 +98,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 body = body,
                 isContact = contactName != null,
                 adaptive = adaptive,
+                sensitivity = sensitivity,
             )
         }.getOrElse {
             ShieldVerdict(
@@ -192,3 +197,6 @@ private fun SharedPreferences?.safeBoolean(key: String, default: Boolean): Boole
 
 private fun SharedPreferences?.safeInt(key: String, default: Int): Int =
     if (this == null) default else runCatching { getInt(key, default) }.getOrDefault(default)
+
+private fun SharedPreferences?.safeString(key: String): String? =
+    if (this == null) null else runCatching { getString(key, null) }.getOrNull()

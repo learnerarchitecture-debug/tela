@@ -13,6 +13,50 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha06] - 2026-12-25
+
+Shield smarts and everyday quick-wins release: Shield sensitivity, a count-only
+weekly digest, inline UPI payment-request warnings and report-fraud access on
+spam threads, plus message reminders, a count-only home-screen widget, one-tap
+OTP copy from notifications and an emergency-lock Quick Settings tile.
+
+### Added
+
+- **Shield sensitivity (Low / Balanced / Strict).** A Shield screen card shifts
+  the fraud and spam thresholds together (Low +20/+15, Balanced default, Strict
+  -15/-12), applies the choice wherever messages are classified on the phone and
+  re-checks stored SMS locally when changed. Nothing is uploaded.
+- **Weekly Shield digest.** Optional, off by default, count-only and local: the
+  Shield screen shows last-7-days counts, and when enabled Tela posts at most
+  one count-only notification per ISO week after a Monday morning inexact alarm
+  or the next app open. No bodies, sender names or OTP digits; 0 sent to cloud.
+- **UPI payment-request warnings.** Incoming messages with a `upi://pay` link
+  or payment-request wording show a read-only inline warning card with payee,
+  amount and reasons. Tela never opens a `upi://` link, starts a payment app or
+  approves a collect request.
+- **Guided fraud reporting on spam threads.** The safety banner's "Report
+  fraud" action now appears on flagged spam as well as fraud threads; the dialog
+  offers a copyable complaint summary, SMS to 1909, call 1930 and
+  cybercrime.gov.in, and never sends or files anything itself.
+- **Message reminders.** Per-conversation reminders with an optional note and
+  five presets (1 hour, 3 hours, tomorrow 9 AM, 3 days, 1 week), a thread
+  banner, a managed list (max 100), encrypted storage and notifications with
+  Done and Snooze 10 min actions. Alarms are inexact and catch up on app open.
+- **OTP one-tap copy from notifications.** OTP notifications gain a "Copy OTP"
+  action that opens Tela, copies in the foreground and arms the clipboard guard;
+  it waits for unlock if Tela is locked or an auto-lock is due.
+- **Emergency-lock Quick Settings tile ("Lock Tela").** One tap locks Tela
+  immediately when a PIN lock is set; without a PIN it opens Tela to set one.
+- **Count-only home-screen widget.** Shows unread total, flagged threads,
+  waiting OTPs and reminders set - never bodies, OTP digits or sender names -
+  and asks to finish SMS setup when Tela is not ready.
+
+### Changed
+
+- In-thread OTP copy chips and the new notification action share `OtpExtractor`,
+  so nearby rupee amounts are skipped when picking the code.
+- `versionCode` 16 -> 17, `versionName` `3.0.0-alpha05` -> `3.0.0-alpha06`.
+
 ## [3.0.0-alpha05] - 2026-12-24
 
 Update-channel release: an available update can no longer nag or pile up. You can

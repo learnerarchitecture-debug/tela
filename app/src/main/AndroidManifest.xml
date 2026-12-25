@@ -104,6 +104,38 @@
             android:name=".telephony.automation.FlowActionReceiver"
             android:exported="false" />
 
+        <!-- Message reminders: inexact local alarm + Done/Snooze notification actions. -->
+        <receiver
+            android:name=".telephony.ReminderReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".telephony.ReminderActionReceiver"
+            android:exported="false" />
+
+        <!-- Count-only home-screen widget (unread, flagged, OTP, reminders). -->
+        <receiver
+            android:name=".widget.TelaWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/tela_widget_info" />
+        </receiver>
+
+        <!-- Quick Settings tile: one-tap emergency lock when a PIN lock is set. -->
+        <service
+            android:name=".telephony.TelaLockTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_tela"
+            android:label="@string/tile_lock_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Required default-SMS-app service for quick replies from the system UI. -->
         <service
             android:name=".telephony.RespondViaMessageService"

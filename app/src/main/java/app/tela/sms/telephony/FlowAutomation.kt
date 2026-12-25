@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import app.tela.sms.data.ShieldSensitivity
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.telephony.automation.FlowActionReceiver
 import app.tela.sms.telephony.automation.ScheduledMessage
@@ -74,6 +75,7 @@ object FlowAutomation {
             categories = setOf(TelaCategory.OTP),
             shieldEnabled = shieldEnabled,
             beforeMs = cutoff,
+            sensitivity = shieldSensitivity(app),
         )
         if (result.messagesDeleted > 0) TelephonyEvents.notifyChanged()
         result.messagesDeleted
@@ -211,6 +213,7 @@ object FlowAutomation {
                     categories = setOf(category),
                     shieldEnabled = shieldEnabled,
                     beforeMs = now - days * DAY_MS,
+                    sensitivity = shieldSensitivity(app),
                 )
             }.getOrNull()
             if (result != null) total += result.messagesDeleted
@@ -218,6 +221,12 @@ object FlowAutomation {
         if (total > 0) TelephonyEvents.notifyChanged()
         total
     }.getOrDefault(0)
+
+    private fun shieldSensitivity(context: Context): ShieldSensitivity = runCatching {
+        val prefs = context.applicationContext
+            .getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+        ShieldSensitivity.fromKey(prefs.getString(TelaPrefs.KEY_SHIELD_SENSITIVITY, null))
+    }.getOrDefault(ShieldSensitivity.BALANCED)
 
     // ---- Daily digest ----
 
@@ -283,8 +292,9 @@ object FlowAutomation {
         val shieldEnabled = runCatching {
             prefs.getBoolean(TelaPrefs.KEY_SHIELD_ENABLED, true)
         }.getOrDefault(true)
-        val conversations = runCatching { TelephonyRepository.loadConversations(app, shieldEnabled) }
-            .getOrNull() ?: return@runCatching false
+        val conversations = runCatching {
+            TelephonyRepository.loadConversations(app, shieldEnabled, shieldSensitivity(app))
+        }.getOrNull() ?: return@runCatching false
         val unread = conversations.sumOf { it.unreadCount }
         val flagged = conversations.sumOf { conversation ->
             conversation.messages.count { message ->

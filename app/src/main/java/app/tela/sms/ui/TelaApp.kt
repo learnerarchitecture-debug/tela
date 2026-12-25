@@ -238,6 +238,15 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     onSetContactSim = { subId -> viewModel.setContactSim(conversation.address, subId) },
                     onClearContactSim = { viewModel.clearContactSim(conversation.address) },
                     fraudReport = viewModel.fraudReport(conversation.id),
+                    reminders = viewModel.remindersForThread(conversation.threadId),
+                    onAddReminder = { label, remindAtEpochMs ->
+                        viewModel.addReminder(
+                            threadId = conversation.threadId ?: 0L,
+                            label = label,
+                            remindAtEpochMs = remindAtEpochMs,
+                        )
+                    },
+                    onDeleteReminder = { id -> viewModel.deleteReminder(id) },
                 )
             }
         } else {

@@ -39,4 +39,12 @@ object TelaPrefs {
     // v3.0 appearance
     const val KEY_DYNAMIC_COLOR = "appearance_dynamic_color"
     const val KEY_SMS_SIGNATURE_ENABLED = "messaging_sms_signature_enabled"
+
+    // Shield 3.0 smart bundle
+    const val KEY_SHIELD_SENSITIVITY = "shield_sensitivity"
+    const val KEY_SHIELD_DIGEST_ENABLED = "shield_digest_enabled"
+    const val KEY_SHIELD_DIGEST_LAST_WEEK = "shield_digest_last_week"
+
+    /** Set by the Quick Settings tile, consumed on the next app resume or launch. */
+    const val KEY_EMERGENCY_LOCK_PENDING = "emergency_lock_pending"
 }

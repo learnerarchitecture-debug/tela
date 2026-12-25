@@ -17,6 +17,7 @@ import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.Message
 import app.tela.sms.data.MessageAttachment
 import app.tela.sms.data.ShieldEngine
+import app.tela.sms.data.ShieldSensitivity
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.dominantCategory
 import app.tela.sms.security.BackupConversation
@@ -116,7 +117,11 @@ object TelephonyRepository {
      * groups rows into threads and classifies each incoming message with Tela Shield
      * on this device. MMS rows are read-only history; sending MMS is not implemented.
      */
-    fun loadConversations(context: Context, shieldEnabled: Boolean): List<Conversation> {
+    fun loadConversations(
+        context: Context,
+        shieldEnabled: Boolean,
+        sensitivity: ShieldSensitivity = ShieldSensitivity.BALANCED,
+    ): List<Conversation> {
         val resolver = context.applicationContext.contentResolver
         val cursor = resolver.query(
             Telephony.Sms.CONTENT_URI,
@@ -199,6 +204,7 @@ object TelephonyRepository {
                         trusted = SenderOverrides.normalizeKey(address).takeIf { it.isNotEmpty() }
                             ?.let { it in trustedKeys } == true,
                         adaptive = adaptive,
+                        sensitivity = sensitivity,
                         now = now,
                     )
                 }.getOrElse {
@@ -218,6 +224,7 @@ object TelephonyRepository {
                     isContact = lookupContactName(context, record.senderAddress) != null,
                     trusted = key.takeIf { it.isNotEmpty() }?.let { it in trustedKeys } == true,
                     adaptive = adaptive,
+                    sensitivity = sensitivity,
                     now = now,
                 )
             }.getOrNull()?.let { message ->
@@ -270,6 +277,7 @@ object TelephonyRepository {
         isContact: Boolean,
         trusted: Boolean,
         adaptive: AdaptiveShieldProfile,
+        sensitivity: ShieldSensitivity,
         now: Long,
     ): Message {
         val outgoing = row.type == TYPE_SENT || row.type == TYPE_OUTBOX ||
@@ -283,6 +291,7 @@ object TelephonyRepository {
                     body = row.body,
                     isContact = isContact,
                     adaptive = adaptive,
+                    sensitivity = sensitivity,
                 )
             }.getOrNull()
             if (verdict != null) {
@@ -531,6 +540,7 @@ object TelephonyRepository {
         isContact: Boolean,
         trusted: Boolean,
         adaptive: AdaptiveShieldProfile,
+        sensitivity: ShieldSensitivity,
         now: Long,
     ): Message {
         val outgoing = MmsMapping.isOutgoing(record.messageBox)
@@ -543,6 +553,7 @@ object TelephonyRepository {
                     body = record.text.ifBlank { record.subject },
                     isContact = isContact,
                     adaptive = adaptive,
+                    sensitivity = sensitivity,
                 )
             }.getOrNull()
             if (verdict != null) {
@@ -981,6 +992,7 @@ object TelephonyRepository {
         categories: Set<TelaCategory>,
         shieldEnabled: Boolean,
         beforeMs: Long? = null,
+        sensitivity: ShieldSensitivity = ShieldSensitivity.BALANCED,
     ): CategoryDeleteResult {
         if (categories.isEmpty()) return CategoryDeleteResult(0, 0)
         if (!shieldEnabled && categories.any { it != TelaCategory.OTP }) {
@@ -1022,6 +1034,7 @@ object TelephonyRepository {
                                 body = body,
                                 isContact = isContact,
                                 adaptive = adaptive,
+                                sensitivity = sensitivity,
                             ).category
                         }.getOrDefault(TelaCategory.PERSONAL)
                         if (category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD) &&
@@ -1046,6 +1059,7 @@ object TelephonyRepository {
             beforeMs = beforeMs,
             trustedKeys = trustedKeys,
             adaptive = adaptive,
+            sensitivity = sensitivity,
         ).let { result ->
             threadIds += result.affectedThreadIds
             result.messagesDeleted
@@ -1068,6 +1082,7 @@ object TelephonyRepository {
         beforeMs: Long?,
         trustedKeys: Set<String>,
         adaptive: AdaptiveShieldProfile,
+        sensitivity: ShieldSensitivity,
     ): MmsCategoryDelete {
         if (categories.isEmpty()) return MmsCategoryDelete(0, emptySet())
         val app = context.applicationContext
@@ -1087,6 +1102,7 @@ object TelephonyRepository {
                         body = record.text.ifBlank { record.subject },
                         isContact = lookupContactName(app, record.senderAddress) != null,
                         adaptive = adaptive,
+                        sensitivity = sensitivity,
                     ).category
                 }.getOrDefault(TelaCategory.PERSONAL)
                 if (category in setOf(TelaCategory.SPAM, TelaCategory.FRAUD) && key in trustedKeys) {

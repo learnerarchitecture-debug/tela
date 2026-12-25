@@ -36,6 +36,7 @@ import app.tela.sms.data.SmsSignature
 import app.tela.sms.data.UnusualSpend
 import app.tela.sms.data.UnusualSpendDetector
 import app.tela.sms.data.ShieldFeedback
+import app.tela.sms.data.ShieldSensitivity
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.TelaLedger
 import app.tela.sms.data.TelaTab
@@ -56,8 +57,12 @@ import app.tela.sms.telephony.DraftStore
 import app.tela.sms.telephony.FlowAutomation
 import app.tela.sms.telephony.SenderReputation
 import app.tela.sms.telephony.SenderReputationStore
+import app.tela.sms.telephony.MessageReminder
+import app.tela.sms.telephony.MessageReminderStore
 import app.tela.sms.telephony.NotificationHelper
+import app.tela.sms.telephony.ReminderScheduler
 import app.tela.sms.telephony.SenderOverrides
+import app.tela.sms.telephony.ShieldDigestAutomation
 import app.tela.sms.telephony.ShieldLearning
 import app.tela.sms.telephony.TelaIntentRequest
 import app.tela.sms.telephony.TelaIntentRouter
@@ -85,6 +90,7 @@ import app.tela.sms.telephony.automation.TemplateStore
 import app.tela.sms.updates.UpdateManager
 import app.tela.sms.updates.UpdateRelease
 import app.tela.sms.updates.UpdateState
+import app.tela.sms.widget.TelaWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -158,6 +164,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var shieldEnabled by mutableStateOf(prefBool(TelaPrefs.KEY_SHIELD_ENABLED, true))
+        private set
+    var shieldSensitivity by mutableStateOf(
+        ShieldSensitivity.fromKey(prefString(TelaPrefs.KEY_SHIELD_SENSITIVITY, null)),
+    )
+        private set
+    var shieldDigestEnabled by mutableStateOf(
+        prefBool(TelaPrefs.KEY_SHIELD_DIGEST_ENABLED, false),
+    )
         private set
     var hideOtpOnLockScreen by mutableStateOf(prefBool(TelaPrefs.KEY_HIDE_OTP_LOCK, true))
         private set
@@ -299,6 +313,12 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     )
         private set
 
+    /** Locally encrypted message reminders, newest after pending ones. */
+    var reminders by mutableStateOf(
+        runCatching { MessageReminderStore.all(application) }.getOrDefault(emptyList()),
+    )
+        private set
+
     var shieldStats by mutableStateOf(
         runCatching { ShieldLearning.stats(application) }
             .getOrDefault(AdaptiveShieldProfile.EMPTY.stats()),
@@ -326,6 +346,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     private var nextMessageId = 1L
     private var nextConversationId = 1L
     private var pendingOpenThreadId: Long? = null
+    private var pendingOtpToCopy: String? = null
 
     // v3.0 state read during init — declared before init so delegates exist when
     // refreshPrivacyLocks()/refreshCategoryDnd()/refreshSmsSignature() run.
@@ -389,6 +410,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 TelephonyEvents.changes.collect {
                     runCatching { refreshInbox() }
                     runCatching { refreshAutomationLists() }
+                    runCatching { refreshReminders() }
+                    runCatching { TelaWidgetProvider.refreshAsync(getApplication()) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -421,10 +444,16 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppResume() {
         val app = getApplication<Application>()
         runCatching { NotificationHelper.ensureChannels(app) }
+        runCatching { consumePendingEmergencyLock() }
         runCatching { maybeLockOnResume() }
         refreshTelephonyStatus(triggerReload = false)
         refreshInbox()
         refreshAutomationLists()
+        refreshReminders()
+        // Re-arm reminder alarms after reboot/Doze and post any due reminders once.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { ReminderScheduler.catchUp(app) }
+        }
         if (smsReady) {
             val shield = shieldEnabled
             val deleteOtpAfterMinutes = autoDeleteOtpMinutes
@@ -435,6 +464,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     FlowAutomation.deliverDueScheduled(app)
                     FlowAutomation.cleanupExpiredByAge(app, shield)
                     FlowAutomation.postDigestIfDue(app)
+                    ShieldDigestAutomation.postIfDue(app)
                 }
             }
         }
@@ -490,6 +520,36 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         shieldEnabled = enabled
         writePrefs { putBoolean(TelaPrefs.KEY_SHIELD_ENABLED, enabled) }
         refreshInbox()
+    }
+
+    fun updateShieldSensitivity(sensitivity: ShieldSensitivity) {
+        if (shieldSensitivity == sensitivity) return
+        shieldSensitivity = sensitivity
+        writePrefs { putString(TelaPrefs.KEY_SHIELD_SENSITIVITY, sensitivity.key) }
+        actionNotice = "Shield sensitivity: ${sensitivity.label}. Stored SMS re-checked on this phone."
+        refreshInbox()
+    }
+
+    fun updateShieldDigestEnabled(enabled: Boolean) {
+        if (shieldDigestEnabled == enabled) return
+        shieldDigestEnabled = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_SHIELD_DIGEST_ENABLED, enabled) }
+        val app = getApplication<Application>()
+        actionNotice = if (enabled) {
+            "Weekly Shield digest on: counts only, at most once a week."
+        } else {
+            "Weekly Shield digest off."
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (enabled) {
+                    ShieldDigestAutomation.scheduleWeekly(app)
+                    ShieldDigestAutomation.postIfDue(app)
+                } else {
+                    ShieldDigestAutomation.cancelWeekly(app)
+                }
+            }
+        }
     }
 
     fun updateHideOtpOnLockScreen(enabled: Boolean) {
@@ -569,6 +629,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             unlockError = null
             failedUnlockAttempts = 0
             lockoutUntil = 0L
+            flushPendingOtpCopy()
             return true
         }
         failedUnlockAttempts++
@@ -588,6 +649,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         unlockError = null
         failedUnlockAttempts = 0
         lockoutUntil = 0L
+        flushPendingOtpCopy()
     }
 
     /** Called after a successful BiometricPrompt (fingerprint/face) authentication. */
@@ -596,6 +658,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         unlockError = null
         failedUnlockAttempts = 0
         lockoutUntil = 0L
+        flushPendingOtpCopy()
     }
 
     fun clearUnlockError() {
@@ -1150,6 +1213,13 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     // Emergency lock
 
+    /** Consumes a lock request left by the Quick Settings tile before or during launch. */
+    private fun consumePendingEmergencyLock() {
+        if (!prefBool(TelaPrefs.KEY_EMERGENCY_LOCK_PENDING, false)) return
+        writePrefs { remove(TelaPrefs.KEY_EMERGENCY_LOCK_PENDING) }
+        emergencyLock()
+    }
+
     /**
      * Immediately locks Tela when a PIN lock is configured. Also closes the open
      * conversation and clears the clipboard as a best-effort privacy measure.
@@ -1288,6 +1358,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             val app = getApplication<Application>()
             val shield = shieldEnabled
+            val sensitivity = shieldSensitivity
             val generation = ++refreshGeneration
             refreshJob?.cancel()
             if (!smsReady) {
@@ -1299,7 +1370,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     isLoadingInbox = true
                     try {
                         val loaded = withContext(Dispatchers.IO) {
-                            TelephonyRepository.loadConversations(app, shield)
+                            TelephonyRepository.loadConversations(app, shield, sensitivity)
                         }
                         if (generation == refreshGeneration) {
                             applyLoadedConversations(loaded)
@@ -1365,6 +1436,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 openConversation(target.id)
             }
         }
+        runCatching { TelaWidgetProvider.refreshAsync(getApplication()) }
     }
 
     fun activeConversation(): Conversation? =
@@ -1392,6 +1464,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     if (!message.isOutgoing && message.isUnread) message.copy(isUnread = false) else message
                 },
             )
+            runCatching { TelaWidgetProvider.refreshAsync(getApplication()) }
         }
         val threadId = current.threadId ?: return
         val app = getApplication<Application>()
@@ -1747,11 +1820,13 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                             context = app,
                             categories = setOf(TelaCategory.OTP),
                             shieldEnabled = shieldEnabled,
+                            sensitivity = shieldSensitivity,
                         )
                         CleanSlateScope.SPAM_AND_OFFERS -> TelephonyRepository.deleteIncomingByCategory(
                             context = app,
                             categories = setOf(TelaCategory.SPAM, TelaCategory.FRAUD, TelaCategory.PROMOTIONS),
                             shieldEnabled = shieldEnabled,
+                            sensitivity = shieldSensitivity,
                         )
                     }
                 }
@@ -1801,6 +1876,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     CleanSlateScope.OTP_MESSAGES, CleanSlateScope.SPAM_AND_OFFERS -> refreshInbox()
                 }
+                runCatching { TelaWidgetProvider.refreshAsync(app) }
             }
             onResult(outcome)
         }
@@ -1809,6 +1885,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     private fun resetSettingsToDefaults() {
         themeMode = ThemeMode.SYSTEM
         shieldEnabled = true
+        shieldSensitivity = ShieldSensitivity.BALANCED
+        shieldDigestEnabled = false
         hideOtpOnLockScreen = true
         hideNotificationContent = true
         autoDownloadUpdates = true
@@ -1821,6 +1899,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         quietHoursEnabled = false
         quietStartHour = 22
         quietEndHour = 7
+        val app = getApplication<Application>()
+        runCatching { ShieldDigestAutomation.cancelWeekly(app) }
+        reminders.forEach { reminder ->
+            runCatching { ReminderScheduler.cancel(app, reminder.id) }
+            runCatching { NotificationHelper.cancelReminder(app, reminder.id) }
+        }
+        reminders = emptyList()
+        pendingOtpToCopy = null
         updateJob?.cancel()
         updateState = UpdateState.Idle
         autoUpdateCheckStarted = false
@@ -2022,6 +2108,19 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleIntentRequest(request: TelaIntentRequest) {
+        if (request.emergencyLock) {
+            consumePendingEmergencyLock()
+            return
+        }
+        val otp = request.copyOtp
+        if (!otp.isNullOrBlank()) {
+            if (isLockedOrDueToLock()) {
+                pendingOtpToCopy = otp
+            } else {
+                copyOtpToClipboard(otp)
+            }
+            return
+        }
         selectedTab = TelaTab.MESSAGES
         val threadId = request.threadId
         if (threadId != null) {
@@ -2199,6 +2298,41 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         protectClipboardOtp()
     }
 
+    /** Writes a code copied from a message or notification quick action in the foreground. */
+    private fun copyOtpToClipboard(code: String) {
+        val clean = code.filter(Char::isDigit)
+        if (clean.isBlank()) return
+        runCatching {
+            val clipboard = getApplication<Application>()
+                .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("OTP", clean))
+        }
+        onOtpCopied(clean)
+        actionNotice = "OTP copied to clipboard."
+    }
+
+    /**
+     * True when Tela is locked now or the auto-lock timeout has elapsed while
+     * backgrounded but [maybeLockOnResume] has not run yet. Used so a notification
+     * quick action cannot bypass an upcoming lock.
+     */
+    private fun isLockedOrDueToLock(): Boolean {
+        if (!appLockEnabled) return false
+        if (isLocked) return true
+        val backgroundAt = lastBackgroundAt
+        if (backgroundAt <= 0L) return false
+        val elapsed = SystemClock.elapsedRealtime() - backgroundAt
+        val timeoutMs = autoLockMinutes * 60_000L
+        return timeoutMs == 0L || elapsed >= timeoutMs
+    }
+
+    /** A notification quick action that waited behind the app lock copies right after unlock. */
+    private fun flushPendingOtpCopy() {
+        val code = pendingOtpToCopy ?: return
+        pendingOtpToCopy = null
+        if (!isLocked) copyOtpToClipboard(code)
+    }
+
     // ---- Messaging 3.0 ----
 
     fun refreshSmsSignature() {
@@ -2246,6 +2380,71 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         refreshAutomationLists()
         actionNotice = "Added $added rule${if (added == 1) "" else "s"} from \"$packId\". They are off until you enable them."
         return added
+    }
+
+    // ---- Message reminders ----
+
+    private fun refreshReminders() {
+        reminders = runCatching { MessageReminderStore.all(getApplication()) }
+            .getOrDefault(reminders)
+            .sortedBy { it.remindAtEpochMs }
+    }
+
+    fun remindersForThread(threadId: Long?): List<MessageReminder> {
+        if (threadId == null || threadId <= 0L) return emptyList()
+        return reminders
+            .filter { it.threadId == threadId }
+            .sortedWith(compareBy<MessageReminder> { it.isNotified }.thenBy { it.remindAtEpochMs })
+    }
+
+    /**
+     * Creates a local reminder tied to a saved conversation. Notifications are
+     * inexact (no exact-alarm permission) and catch up next time Tela opens if
+     * Doze or a reboot delays the alarm.
+     */
+    fun addReminder(threadId: Long, label: String, remindAtEpochMs: Long): Boolean {
+        val app = getApplication<Application>()
+        if (threadId <= 0L) {
+            actionNotice = "Send or receive a message before setting a reminder."
+            return false
+        }
+        if (remindAtEpochMs <= System.currentTimeMillis()) {
+            actionNotice = "Pick a future time for the reminder."
+            return false
+        }
+        val existing = runCatching { MessageReminderStore.all(app) }.getOrDefault(reminders)
+        if (existing.size >= MessageReminderStore.MAX_REMINDERS) {
+            actionNotice = "Reminder limit reached (${MessageReminderStore.MAX_REMINDERS}). Remove one first."
+            return false
+        }
+        val reminder = MessageReminder(
+            id = UUID.randomUUID().toString(),
+            threadId = threadId,
+            label = label.trim().ifBlank { "Message reminder" }.take(120),
+            remindAtEpochMs = remindAtEpochMs,
+        )
+        val saved = runCatching {
+            MessageReminderStore.add(app, reminder)
+            ReminderScheduler.schedule(app, reminder)
+        }.isSuccess
+        if (!saved) {
+            actionNotice = "Could not save the reminder."
+            return false
+        }
+        refreshReminders()
+        actionNotice = "Reminder set for ${ReminderScheduler.formatTime(remindAtEpochMs)}."
+        runCatching { TelaWidgetProvider.refreshAsync(app) }
+        return true
+    }
+
+    /** Removes a reminder, cancels its alarm and clears any posted notification. */
+    fun deleteReminder(id: String) {
+        if (id.isBlank()) return
+        val app = getApplication<Application>()
+        runCatching { ReminderScheduler.complete(app, id) }
+        refreshReminders()
+        actionNotice = "Reminder removed."
+        runCatching { TelaWidgetProvider.refreshAsync(app) }
     }
 
     // ---- Fraud reporting ----

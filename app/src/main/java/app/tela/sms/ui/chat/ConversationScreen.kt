@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.TextSnippet
@@ -113,10 +114,16 @@ import app.tela.sms.data.LinkShield
 import app.tela.sms.data.LinkVerdict
 import app.tela.sms.data.Message
 import app.tela.sms.data.MessageAttachment
+import app.tela.sms.data.OtpExtractor
 import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.data.UpiPaymentGuard
+import app.tela.sms.data.UpiPaymentWarning
+import app.tela.sms.telephony.MessageReminder
 import app.tela.sms.telephony.MmsParts
 import app.tela.sms.telephony.QuietHours
+import app.tela.sms.telephony.ReminderPreset
+import app.tela.sms.telephony.ReminderScheduler
 import app.tela.sms.telephony.SenderOverrides
 import app.tela.sms.telephony.SimInfo
 import app.tela.sms.telephony.TelephonyFormatting
@@ -171,6 +178,9 @@ fun ConversationScreen(
     onSetContactSim: (Int) -> Unit = {},
     onClearContactSim: () -> Unit = {},
     fraudReport: FraudReportBuilder.Report? = null,
+    reminders: List<MessageReminder> = emptyList(),
+    onAddReminder: (String, Long) -> Boolean = { _, _ -> false },
+    onDeleteReminder: (String) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -179,6 +189,7 @@ fun ConversationScreen(
     var showDnd by remember { mutableStateOf(false) }
     var showContactCard by remember { mutableStateOf(false) }
     var showFraudReport by remember { mutableStateOf(false) }
+    var showReminders by remember { mutableStateOf(false) }
     var pendingAttachment by remember { mutableStateOf<MessageAttachment?>(null) }
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -246,6 +257,8 @@ fun ConversationScreen(
                         onToggleArchive = onToggleArchive,
                         onOpenDnd = { showDnd = true },
                         onOpenContactCard = { showContactCard = true },
+                        reminderCount = reminders.size,
+                        onOpenReminders = { showReminders = true },
                     )
                 },
                 bottomBar = {
@@ -282,11 +295,22 @@ fun ConversationScreen(
                             conversation = conversation,
                             onTrustSender = onTrustSender,
                             onBlockSender = onBlockSender,
-                            onReportFraud = if (fraudReport != null && conversation.category == TelaCategory.FRAUD) {
+                            onReportFraud = if (fraudReport != null) {
                                 { showFraudReport = true }
                             } else {
                                 null
                             },
+                        )
+                    }
+
+                    val pendingReminders = reminders
+                        .filter { it.isPending }
+                        .sortedBy { it.remindAtEpochMs }
+                    if (pendingReminders.isNotEmpty()) {
+                        ReminderBanner(
+                            reminder = pendingReminders.first(),
+                            count = pendingReminders.size,
+                            onClick = { showReminders = true },
                         )
                     }
 
@@ -349,6 +373,16 @@ fun ConversationScreen(
                     draft = ""
                 }
             },
+        )
+    }
+
+    if (showReminders) {
+        ReminderDialog(
+            reminders = reminders,
+            canSetReminder = conversation.threadId != null,
+            onAdd = onAddReminder,
+            onDelete = onDeleteReminder,
+            onDismiss = { showReminders = false },
         )
     }
 
@@ -426,6 +460,8 @@ private fun ConversationTopBar(
     onToggleArchive: () -> Unit,
     onOpenDnd: () -> Unit,
     onOpenContactCard: () -> Unit,
+    reminderCount: Int,
+    onOpenReminders: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
@@ -572,6 +608,27 @@ private fun ConversationTopBar(
                             onOpenDnd()
                         },
                     )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (reminderCount > 0) {
+                                    "Message reminders ($reminderCount)"
+                                } else {
+                                    "Message reminders"
+                                },
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onOpenReminders()
+                        },
+                    )
                     if (onToggleHidden != null) {
                         DropdownMenuItem(
                             text = { Text(if (isHidden) "Unhide conversation" else "Hide conversation") },
@@ -589,6 +646,340 @@ private fun ConversationTopBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReminderBanner(
+    reminder: MessageReminder,
+    count: Int,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = scheme.secondaryContainer,
+        contentColor = scheme.onSecondaryContainer,
+        border = BorderStroke(1.dp, scheme.secondary.copy(alpha = 0.25f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = reminder.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val whenText = ReminderScheduler.formatTime(reminder.remindAtEpochMs)
+                Text(
+                    text = if (count > 1) {
+                        "Next: $whenText | $count reminders"
+                    } else {
+                        "Reminder: $whenText"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSecondaryContainer.copy(alpha = 0.78f),
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "View",
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReminderDialog(
+    reminders: List<MessageReminder>,
+    canSetReminder: Boolean,
+    onAdd: (String, Long) -> Boolean,
+    onDelete: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var label by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text("Message reminders")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Reminders are stored encrypted on this phone. Alarms are inexact and may be " +
+                        "delayed by Doze or a reboot; Tela catches up when you next open it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "For this conversation",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurface,
+                )
+                if (reminders.isEmpty()) {
+                    Text(
+                        text = "No reminders for this conversation yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                } else {
+                    reminders.forEach { reminder ->
+                        ReminderRow(
+                            reminder = reminder,
+                            onDelete = { onDelete(reminder.id) },
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
+
+                if (canSetReminder) {
+                    Text(
+                        text = "Add a reminder",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { value ->
+                            label = value.take(120)
+                            error = null
+                        },
+                        label = { Text("Note (optional)") },
+                        placeholder = { Text("e.g. Follow up on this message") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    Text(
+                        text = "Choose when to be reminded",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    ReminderPreset.entries.forEach { preset ->
+                        val remindAt = ReminderScheduler.timeFor(preset)
+                        Surface(
+                            onClick = {
+                                if (onAdd(label, remindAt)) {
+                                    label = ""
+                                    error = null
+                                    onDismiss()
+                                } else {
+                                    error = "Could not add this reminder. Remove one if you reached the limit."
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = scheme.surfaceContainerLow,
+                            contentColor = scheme.onSurface,
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(9.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = scheme.onSurface,
+                                    )
+                                    Text(
+                                        text = ReminderScheduler.formatTime(remindAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    error?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.error,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Send or receive a message first to save this conversation, then you can set a reminder.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+private fun ReminderRow(
+    reminder: MessageReminder,
+    onDelete: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = scheme.surfaceContainerLow,
+        contentColor = scheme.onSurface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = null,
+                tint = if (reminder.isNotified) scheme.onSurfaceVariant else scheme.primary,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = reminder.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val whenText = ReminderScheduler.formatTime(reminder.remindAtEpochMs)
+                val status = when {
+                    reminder.isNotified -> "Notified - tap Done on the notification when finished"
+                    reminder.isSnoozed -> "Snoozed until $whenText"
+                    else -> whenText
+                }
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (reminder.isNotified) scheme.onSurfaceVariant else scheme.primary,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Delete reminder",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpiWarningCard(warning: UpiPaymentWarning) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = scheme.errorContainer,
+        contentColor = scheme.onErrorContainer,
+        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.35f)),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = scheme.error,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = warning.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onErrorContainer,
+                )
+            }
+            warning.amountLabel?.let { amount ->
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "Amount: $amount",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onErrorContainer,
+                )
+            }
+            warning.payee?.let { payee ->
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Payee: $payee",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onErrorContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            warning.reasons.forEach { reason ->
+                Text(
+                    text = "- $reason",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onErrorContainer.copy(alpha = 0.9f),
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = warning.warning,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onErrorContainer,
+                lineHeight = 16.sp,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Tela never opens a UPI link, starts a payment app or approves a collect request.",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onErrorContainer.copy(alpha = 0.82f),
+            )
         }
     }
 }
@@ -723,10 +1114,15 @@ private fun MessageBubble(
     }
     val otpCode = remember(message.id, message.body) {
         if (message.category == TelaCategory.OTP) {
-            Regex("""\b\d{4,8}\b""").find(message.body)?.value
+            OtpExtractor.codeFrom(message.body)
         } else {
             null
         }
+    }
+    // Read-only UPI safety check for incoming messages. Tela never opens a
+    // upi:// link, launches a payment app or approves a collect request.
+    val upiWarning = remember(message.body, outgoing) {
+        if (outgoing) null else UpiPaymentGuard.analyze(message.body)
     }
 
     // Links are detected on-device (no network fetch). Incoming links pass through
@@ -889,6 +1285,11 @@ private fun MessageBubble(
                                 )
                             }
                         }
+                    }
+
+                    if (upiWarning != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        UpiWarningCard(warning = upiWarning)
                     }
 
                     if (otpCode != null) {

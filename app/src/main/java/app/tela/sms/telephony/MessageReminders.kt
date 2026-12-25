@@ -12,8 +12,12 @@ data class MessageReminder(
     val label: String,
     val remindAtEpochMs: Long,
     val snoozedUntilEpochMs: Long? = null,
+    val notifiedAtEpochMs: Long? = null,
 ) {
     val isSnoozed: Boolean get() = snoozedUntilEpochMs != null && snoozedUntilEpochMs > System.currentTimeMillis()
+    val isNotified: Boolean get() = notifiedAtEpochMs != null
+    val isPending: Boolean get() = notifiedAtEpochMs == null
+    val isDue: Boolean get() = notifiedAtEpochMs == null && remindAtEpochMs <= System.currentTimeMillis()
 }
 
 /** Pure JSON encoding for message reminders. */
@@ -27,7 +31,8 @@ object MessageReminderJson {
                     .put("threadId", reminder.threadId)
                     .put("label", reminder.label)
                     .put("remindAt", reminder.remindAtEpochMs)
-                    .put("snoozedUntil", reminder.snoozedUntilEpochMs ?: JSONObject.NULL),
+                    .put("snoozedUntil", reminder.snoozedUntilEpochMs ?: JSONObject.NULL)
+                    .put("notifiedAt", reminder.notifiedAtEpochMs ?: JSONObject.NULL),
             )
         }
         return array.toString()
@@ -43,6 +48,7 @@ object MessageReminderJson {
                     val id = obj.optString("id").trim()
                     if (id.isEmpty()) continue
                     val snoozed = if (obj.isNull("snoozedUntil")) null else obj.optLong("snoozedUntil", 0L).takeIf { it > 0L }
+                    val notified = if (obj.isNull("notifiedAt")) null else obj.optLong("notifiedAt", 0L).takeIf { it > 0L }
                     add(
                         MessageReminder(
                             id = id,
@@ -50,6 +56,7 @@ object MessageReminderJson {
                             label = obj.optString("label").ifBlank { "Message reminder" },
                             remindAtEpochMs = obj.optLong("remindAt", 0L),
                             snoozedUntilEpochMs = snoozed,
+                            notifiedAtEpochMs = notified,
                         ),
                     )
                 }
@@ -61,7 +68,7 @@ object MessageReminderJson {
 /** Encrypted store for message reminders. */
 object MessageReminderStore {
     private const val KEY = "message_reminders_v1"
-    private const val MAX_REMINDERS = 100
+    const val MAX_REMINDERS = 100
 
     fun all(context: Context): List<MessageReminder> =
         MessageReminderJson.decode(SecureStore.getString(context, KEY))

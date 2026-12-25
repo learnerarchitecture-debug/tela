@@ -1,7 +1,12 @@
 # Tela v3.0 — Feature Proposals
 
-> **Status: in progress.** `3.0.0-alpha05` is an update-channel release: an
-> available update can no longer nag or pile up — you can skip a version, dismiss a
+> **Status: in progress.** `3.0.0-alpha06` ships Shield smarts and everyday
+> quick wins: Shield sensitivity (Low / Balanced / Strict), a count-only weekly
+> Shield digest, inline UPI payment-request warnings, report-fraud access on
+> spam threads, message reminders, a count-only home-screen widget, one-tap OTP
+> copy from notifications and an emergency-lock Quick Settings tile.
+> `3.0.0-alpha05` was an update-channel release: an
+> available update can no longer nag or pile up - you can skip a version, dismiss a
 > failed check, and automatic checks are throttled to at most once every 6 hours.
 > `3.0.0-alpha04` was a setup-flow hardening release: the permission and
 > default-SMS-app buttons can no longer crash the app, a new "Open Android Default

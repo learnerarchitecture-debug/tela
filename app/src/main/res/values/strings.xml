@@ -3,4 +3,7 @@
     <string name="app_name">Tela</string>
     <string name="app_tagline">Private texting, made for India.</string>
     <string name="developer_credit">Developed by Ayush Gupta.</string>
+    <string name="widget_description">Count-only Tela unread, Shield and reminder summary.</string>
+    <string name="widget_all_caught_up">All caught up</string>
+    <string name="tile_lock_label">Lock Tela</string>
 </resources>
