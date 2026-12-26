@@ -145,7 +145,7 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "header") {
                 Row(
@@ -313,40 +313,35 @@ fun SettingsScreen(
                 QuickRepliesCard(viewModel = viewModel)
             }
 
-            item(key = "security") {
-                SecuritySection(
-                    viewModel = viewModel,
-                    onEnablePin = { pinDialog = PinDialog.ENABLE },
-                    onChangePin = { pinDialog = PinDialog.CHANGE },
-                    onDisablePin = { pinDialog = PinDialog.DISABLE },
-                    onManageSenders = { showSenderManager = true },
-                )
-            }
-
-            item(key = "security-health") {
-                SecurityHealthCard(
-                    viewModel = viewModel,
-                    onEnableAppLock = { pinDialog = PinDialog.ENABLE },
-                )
-            }
-
-            item(key = "screenshot-protection") {
-                ScreenshotProtectionCard(viewModel = viewModel)
-            }
-
-            item(key = "privacy-locks") {
-                PrivacyLocksSection(viewModel = viewModel)
+            // Privacy & security: app lock, health score, screenshot protection and
+            // per-category locks live under one heading to keep Settings scannable.
+            item(key = "privacy-security") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecuritySection(
+                        viewModel = viewModel,
+                        onEnablePin = { pinDialog = PinDialog.ENABLE },
+                        onChangePin = { pinDialog = PinDialog.CHANGE },
+                        onDisablePin = { pinDialog = PinDialog.DISABLE },
+                        onManageSenders = { showSenderManager = true },
+                    )
+                    SecurityHealthCard(
+                        viewModel = viewModel,
+                        onEnableAppLock = { pinDialog = PinDialog.ENABLE },
+                        showTitle = false,
+                    )
+                    ScreenshotProtectionCard(viewModel = viewModel, showTitle = false)
+                    PrivacyLocksSection(viewModel = viewModel, showTitle = false)
+                }
             }
 
             item(key = "backup") {
-                BackupCard(
-                    onExport = { showExportPassphraseDialog = true },
-                    onImport = { importLauncher.launch(arrayOf("*/*")) },
-                )
-            }
-
-            item(key = "scheduled-backup") {
-                ScheduledBackupCard(viewModel = viewModel)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BackupCard(
+                        onExport = { showExportPassphraseDialog = true },
+                        onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    )
+                    ScheduledBackupCard(viewModel = viewModel, showTitle = false)
+                }
             }
 
             item(key = "flow") {
@@ -798,14 +793,17 @@ internal fun CardNote(text: String) {
 private enum class PinDialog { ENABLE, CHANGE, DISABLE }
 
 @Composable
-private fun PrivacyLocksSection(viewModel: TelaViewModel) {
+private fun PrivacyLocksSection(
+    viewModel: TelaViewModel,
+    showTitle: Boolean = true,
+) {
     val scheme = MaterialTheme.colorScheme
     var showSignatureDialog by remember { mutableStateOf(false) }
     var vaultEnabled by remember { mutableStateOf(viewModel.clipboardVaultEnabled()) }
     var vaultTick by remember { mutableStateOf(0) }
     val vaultEntries = remember(vaultTick) { viewModel.clipboardVaultEntries() }
     Column {
-        SettingsSectionTitle("Privacy locks & silence")
+        if (showTitle) SettingsSectionTitle("Privacy locks & silence")
         SettingsCard {
             Text(
                 text = "Lock categories",
@@ -1034,7 +1032,7 @@ private fun SecuritySection(
     val scheme = MaterialTheme.colorScheme
     val lockOn = viewModel.appLockEnabled
     Column {
-        SettingsSectionTitle("Security & privacy")
+        SettingsSectionTitle("Privacy & security")
         SettingsCard {
             InfoRow(
                 icon = Icons.Rounded.Fingerprint,
@@ -1971,11 +1969,14 @@ private fun QuickRepliesCard(viewModel: TelaViewModel) {
 }
 
 @Composable
-private fun ScreenshotProtectionCard(viewModel: TelaViewModel) {
+private fun ScreenshotProtectionCard(
+    viewModel: TelaViewModel,
+    showTitle: Boolean = true,
+) {
     val scheme = MaterialTheme.colorScheme
     val securedCount = viewModel.securedThreadIdSet().size
     Column {
-        SettingsSectionTitle("Screenshot protection")
+        if (showTitle) SettingsSectionTitle("Screenshot protection")
         SettingsCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RowIcon(icon = Icons.Rounded.Lock)
@@ -2057,7 +2058,10 @@ private fun ScreenshotProtectionCard(viewModel: TelaViewModel) {
 }
 
 @Composable
-private fun ScheduledBackupCard(viewModel: TelaViewModel) {
+private fun ScheduledBackupCard(
+    viewModel: TelaViewModel,
+    showTitle: Boolean = true,
+) {
     val scheme = MaterialTheme.colorScheme
     val days = viewModel.scheduledBackupDays
     val backupCount = viewModel.backupFileCount()
@@ -2070,7 +2074,7 @@ private fun ScheduledBackupCard(viewModel: TelaViewModel) {
         ScheduledBackup.INTERVAL_30_DAYS to "30 days",
     )
     Column {
-        SettingsSectionTitle("Scheduled backups")
+        if (showTitle) SettingsSectionTitle("Scheduled backups")
         SettingsCard {
             Text(
                 text = "On a schedule, Tela saves a device-key encrypted backup of your conversations to this " +
@@ -2151,13 +2155,14 @@ private fun ScheduledBackupCard(viewModel: TelaViewModel) {
 private fun SecurityHealthCard(
     viewModel: TelaViewModel,
     onEnableAppLock: () -> Unit,
+    showTitle: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val checks = viewModel.securityChecks()
     val okCount = checks.count { it.ok }
     val score = if (checks.isEmpty()) 0 else (okCount * 100) / checks.size
     Column {
-        SettingsSectionTitle("Security health")
+        if (showTitle) SettingsSectionTitle("Security health")
         SettingsCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RowIcon(icon = Icons.Rounded.Security)

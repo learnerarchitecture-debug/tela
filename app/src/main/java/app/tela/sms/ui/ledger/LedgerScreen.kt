@@ -1,6 +1,9 @@
 package app.tela.sms.ui.ledger
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -43,9 +47,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,7 +65,9 @@ import app.tela.sms.data.LedgerTransaction
 import app.tela.sms.data.RefundMatch
 import app.tela.sms.ui.TelaViewModel
 import app.tela.sms.telephony.TelephonyFormatting
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -87,7 +95,7 @@ fun LedgerScreen(viewModel: TelaViewModel) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -161,13 +169,6 @@ fun LedgerScreen(viewModel: TelaViewModel) {
             }
         }
 
-        item(key = "monthly-summary") {
-            LedgerMonthlySummaryCard(
-                enabled = viewModel.ledgerSummaryEnabled,
-                onToggle = { viewModel.updateLedgerSummaryEnabled(it) },
-            )
-        }
-
         val unusual = viewModel.unusualSpends()
         if (unusual.isNotEmpty()) {
             item(key = "unusual") {
@@ -175,8 +176,13 @@ fun LedgerScreen(viewModel: TelaViewModel) {
             }
         }
 
-        item(key = "export") {
-            LedgerExportRow(viewModel = viewModel)
+        // Monthly-summary notification and CSV export share one compact card.
+        item(key = "controls") {
+            LedgerControlsCard(
+                viewModel = viewModel,
+                summaryEnabled = viewModel.ledgerSummaryEnabled,
+                onToggleSummary = { viewModel.updateLedgerSummaryEnabled(it) },
+            )
         }
 
         item(key = "list-title") {
@@ -602,47 +608,74 @@ private fun LedgerUnusualCard(spends: List<app.tela.sms.data.UnusualSpend>) {
 }
 
 @Composable
-private fun LedgerExportRow(viewModel: TelaViewModel) {
+private fun LedgerControlsCard(
+    viewModel: TelaViewModel,
+    summaryEnabled: Boolean,
+    onToggleSummary: (Boolean) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val snackbar = androidx.compose.material3.SnackbarHostState()
-    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv"),
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
                             stream.write(viewModel.ledgerCsv().toByteArray())
                         }
                     }
                 }
-                // Snackbar feedback is shown by the parent; keep it silent here.
-                result
             }
         }
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = scheme.surfaceContainerLow,
-        onClick = { launcher.launch("tela-ledger.csv") },
+        shape = RoundedCornerShape(22.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Rounded.Upload, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Export as CSV", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
-                Text(
-                    text = "Save your own ledger to a file you choose. User-initiated only.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
+        Column {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Monthly summary",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "One private count-only notification a month: how many spends and credits Tela saw. " +
+                            "No amounts, merchants or message text. Off by default; timing is inexact.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(checked = summaryEnabled, onCheckedChange = onToggleSummary)
+            }
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { launcher.launch("tela-ledger.csv") }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Upload, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Export as CSV", style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+                    Text(
+                        text = "Save your own ledger to a file you choose. User-initiated only.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -801,41 +834,6 @@ private fun LedgerRefundCard(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LedgerMonthlySummaryCard(
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = scheme.surface,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Monthly summary",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = scheme.onSurface,
-                )
-                Text(
-                    text = "One private count-only notification a month: how many spends and credits Tela saw. " +
-                        "No amounts, merchants or message text. Off by default; timing is inexact.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(checked = enabled, onCheckedChange = onToggle)
         }
     }
 }
