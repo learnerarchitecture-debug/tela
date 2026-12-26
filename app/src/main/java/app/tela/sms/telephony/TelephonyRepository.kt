@@ -22,11 +22,22 @@ import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.dominantCategory
 import app.tela.sms.security.BackupConversation
 import app.tela.sms.telephony.automation.CategoryOverrideStore
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 data class SendReceipt(
     val rowId: Long,
+    val threadId: Long,
+    val subscriptionId: Int,
+)
+
+/**
+ * Result of handing an MMS to the system MMS service. Tela does not write the
+ * outgoing row itself: Android's MMS service persists it (sent or failed) once
+ * the carrier upload finishes, because Tela is the default SMS app.
+ */
+data class MmsSendReceipt(
     val threadId: Long,
     val subscriptionId: Int,
 )
@@ -115,7 +126,8 @@ object TelephonyRepository {
     /**
      * Reads SMS and (when the system stores it) MMS from the Telephony provider,
      * groups rows into threads and classifies each incoming message with Tela Shield
-     * on this device. MMS rows are read-only history; sending MMS is not implemented.
+     * on this device. Outgoing MMS is sent through [sendMms]; downloading a missing
+     * MMS from the carrier is still not implemented.
      */
     fun loadConversations(
         context: Context,
@@ -375,8 +387,9 @@ object TelephonyRepository {
     )
 
     /**
-     * Reads MMS rows already stored by the system MMS provider. This is read-only:
-     * Tela does not download missing MMS from the carrier and does not send MMS.
+     * Reads MMS rows already stored by the system MMS provider. Outgoing MMS is
+     * written by [sendMms] through the platform; Tela still does not download a
+     * missing MMS from the carrier.
      */
     fun loadMmsRecords(context: Context, limit: Int = 1000): List<MmsRecord> {
         val app = context.applicationContext
@@ -568,13 +581,19 @@ object TelephonyRepository {
         val body = record.text.ifBlank {
             if (record.hasAttachments()) MmsMapping.previewFallback(record.messageBox) else ""
         }
+        val status = if (outgoing) {
+            MmsMapping.deliveryStateFor(record.messageBox)
+        } else {
+            DeliveryState.SENT
+        }
         return Message(
             id = "mms-${record.id}",
             body = body,
             timeLabel = TelephonyFormatting.formatMessageTime(record.date, now),
             isOutgoing = outgoing,
             category = category,
-            status = DeliveryState.SENT,
+            status = status,
+            statusReason = if (outgoing) MmsMapping.failureReasonFor(record.messageBox) else null,
             flagReason = flagReason,
             isUnread = !outgoing && !record.read,
             timestamp = record.date,
@@ -790,6 +809,164 @@ object TelephonyRepository {
         }
     }
 
+    /**
+     * Composes an MMS (optional text plus prepared photo parts) and hands it to
+     * Android's system MMS service with [SmsManager.sendMultimediaMessage]. Tela
+     * never talks to the carrier MMSC itself: the platform reads the staged PDU,
+     * uploads it over the carrier's MMS APN and persists the outgoing row here
+     * (sent or failed) because Tela is the default SMS app.
+     *
+     * [MmsStatusReceiver] receives the send report, cleans up the staged file and
+     * refreshes open screens. Throws [IllegalStateException] / [IllegalArgumentException]
+     * with a plain-English reason the caller can show.
+     */
+    fun sendMms(
+        context: Context,
+        address: String,
+        body: String,
+        attachments: List<MmsAttachmentPrep.Prepared> = emptyList(),
+        requestedSubscriptionId: Int,
+    ): MmsSendReceipt {
+        val app = context.applicationContext
+        if (!TelephonyPermissions.isDefaultSmsApp(app) || !TelephonyPermissions.hasCoreSmsPermissions(app)) {
+            throw IllegalStateException("Set Tela as your default SMS app and allow SMS permissions first.")
+        }
+        val recipient = address.trim()
+        if (recipient.isEmpty()) throw IllegalArgumentException("Add a phone number before sending.")
+        val text = body.trim()
+        if (text.isEmpty() && attachments.isEmpty()) {
+            throw IllegalArgumentException("Message is empty.")
+        }
+
+        val subId = resolveSubscriptionId(app, requestedSubscriptionId)
+        val request = MmsSendRequest(
+            transactionId = UUID.randomUUID().toString().replace("-", ""),
+            to = listOf(recipient),
+            from = null,
+            subject = null,
+            dateSeconds = System.currentTimeMillis() / 1000L,
+            parts = buildMmsParts(text, attachments),
+        )
+        val pdu = runCatching { MmsPdu.compose(request) }.getOrElse { error ->
+            throw IllegalStateException(
+                error.message ?: "The phone could not compose this MMS.",
+                error,
+            )
+        }
+        val staged = runCatching { MmsPduStaging.stage(app, pdu) }.getOrElse { error ->
+            throw IllegalStateException(
+                error.message ?: "The phone could not prepare this MMS.",
+                error,
+            )
+        }
+        runCatching { MmsPduStaging.verifyReadable(app, staged) }.onFailure { error ->
+            MmsPduStaging.release(app, staged)
+            throw IllegalStateException(
+                error.message ?: "The phone could not prepare this MMS.",
+                error,
+            )
+        }
+        try {
+            smsManagerFor(app, subId).sendMultimediaMessage(
+                app,
+                staged.uri,
+                null,
+                null,
+                mmsReceiptPendingIntent(app, staged),
+            )
+        } catch (error: Exception) {
+            MmsPduStaging.release(app, staged)
+            throw IllegalStateException(
+                error.message ?: "The phone could not send this MMS.",
+                error,
+            )
+        }
+        val threadId = Telephony.Threads.getOrCreateThreadId(app, recipient)
+        return MmsSendReceipt(threadId = threadId, subscriptionId = subId)
+    }
+
+    private fun buildMmsParts(
+        text: String,
+        attachments: List<MmsAttachmentPrep.Prepared>,
+    ): List<MmsPart> = buildList {
+        if (text.isNotEmpty()) {
+            add(
+                MmsPart(
+                    contentType = "text/plain",
+                    data = text.toByteArray(Charsets.UTF_8),
+                    name = "text.txt",
+                    contentId = "text.txt",
+                    contentLocation = "text.txt",
+                    charset = MmsPdu.CHARSET_UTF8,
+                ),
+            )
+        }
+        attachments.forEach { attachment ->
+            add(
+                MmsPart(
+                    contentType = attachment.contentType,
+                    data = attachment.bytes,
+                    name = attachment.name,
+                    contentId = attachment.name,
+                    contentLocation = attachment.name,
+                ),
+            )
+        }
+    }
+
+    private fun mmsReceiptPendingIntent(
+        context: Context,
+        staged: MmsPduStaging.Staged,
+    ): PendingIntent {
+        val intent = Intent(context, MmsStatusReceiver::class.java).apply {
+            action = MmsStatusReceiver.ACTION_MMS_SENT
+            putExtra(MmsStatusReceiver.EXTRA_PDU_PATH, staged.file.absolutePath)
+        }
+        val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        return PendingIntent.getBroadcast(
+            context,
+            requestCodes.incrementAndGet(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+        )
+    }
+
+    /** Text and attachment bytes of a stored MMS, used to resend a failed message. */
+    data class MmsResendContent(
+        val body: String,
+        val attachments: List<MmsAttachmentPrep.Prepared>,
+    )
+
+    /**
+     * Reads a stored MMS back out of the provider so a failed send can be retried
+     * with the same text and photos. Returns null when the row or its parts are
+     * gone, in which case the caller should tell the user instead of pretending.
+     */
+    fun loadMmsForResend(context: Context, messageId: Long): MmsResendContent? {
+        if (messageId <= 0L) return null
+        val app = context.applicationContext
+        val record = runCatching { loadMmsRecords(app) }.getOrDefault(emptyList())
+            .firstOrNull { it.id == messageId }
+            ?: return null
+        val attachments = record.attachments.mapNotNull { attachment ->
+            val bytes = runCatching {
+                app.contentResolver.openInputStream(MmsParts.partUri(attachment.partId))
+                    ?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                null
+            } else {
+                MmsAttachmentPrep.Prepared(
+                    bytes = bytes,
+                    contentType = attachment.contentType.ifBlank { "application/octet-stream" },
+                    name = attachment.name?.takeIf { it.isNotBlank() } ?: "photo.jpg",
+                )
+            }
+        }
+        if (record.text.isBlank() && attachments.isEmpty()) return null
+        return MmsResendContent(body = record.text, attachments = attachments)
+    }
+
     @Suppress("DEPRECATION")
     private fun smsManagerFor(context: Context, subscriptionId: Int): SmsManager {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -853,13 +1030,19 @@ object TelephonyRepository {
             arrayOf(threadId.toString()),
         )
         clearDeliveryRecords(app, rowIds)
-        val mmsDeleted = runCatching {
-            app.contentResolver.delete(
+        val mmsRowIds = mutableListOf<Long>()
+        runCatching {
+            app.contentResolver.query(
                 Telephony.Mms.CONTENT_URI,
+                arrayOf(COLUMN_ID),
                 "$COLUMN_THREAD_ID = ?",
                 arrayOf(threadId.toString()),
-            )
-        }.getOrDefault(0)
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) mmsRowIds += cursor.getLong(0)
+            }
+        }
+        val mmsDeleted = deleteMmsMessages(app, mmsRowIds)
         return deleted + mmsDeleted
     }
 
@@ -891,6 +1074,60 @@ object TelephonyRepository {
                 chunk.map(Long::toString).toTypedArray(),
             )
         }
+        return deleted
+    }
+
+    /**
+     * Deletes MMS rows from the system MMS provider, including their part rows
+     * (and the stored part files), their address rows and any local copy Tela made
+     * of a part for opening. Returns the number of message rows deleted.
+     */
+    fun deleteMmsMessages(context: Context, rowIds: Collection<Long>): Int {
+        val ids = rowIds.filter { it > 0L }.distinct()
+        if (ids.isEmpty()) return 0
+        val app = context.applicationContext
+        val resolver = app.contentResolver
+        val partIds = mutableListOf<Long>()
+        ids.chunked(200).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            runCatching {
+                resolver.query(
+                    Telephony.Mms.Part.CONTENT_URI,
+                    arrayOf(COLUMN_ID),
+                    "mid IN ($placeholders)",
+                    chunk.map(Long::toString).toTypedArray(),
+                    null,
+                )?.use { cursor ->
+                    val index = cursor.getColumnIndexOrThrow(COLUMN_ID)
+                    while (cursor.moveToNext()) partIds += cursor.getLong(index)
+                }
+            }
+        }
+        var deleted = 0
+        ids.forEach { id ->
+            runCatching {
+                resolver.delete(
+                    Telephony.Mms.Part.CONTENT_URI,
+                    "mid = ?",
+                    arrayOf(id.toString()),
+                )
+            }
+            runCatching {
+                resolver.delete(
+                    Telephony.Mms.Addr.getAddrUriForMessage(id.toString()),
+                    null,
+                    null,
+                )
+            }
+            deleted += runCatching {
+                resolver.delete(
+                    Telephony.Mms.CONTENT_URI,
+                    "$COLUMN_ID = ?",
+                    arrayOf(id.toString()),
+                )
+            }.getOrDefault(0)
+        }
+        MmsParts.clearPartCache(app, partIds)
         return deleted
     }
 
@@ -1115,17 +1352,7 @@ object TelephonyRepository {
             }
         }
         if (matchedIds.isEmpty()) return MmsCategoryDelete(0, emptySet())
-        var deleted = 0
-        matchedIds.chunked(200).forEach { chunk ->
-            val placeholders = chunk.joinToString(",") { "?" }
-            deleted += runCatching {
-                app.contentResolver.delete(
-                    Telephony.Mms.CONTENT_URI,
-                    "$COLUMN_ID IN ($placeholders)",
-                    chunk.map(Long::toString).toTypedArray(),
-                )
-            }.getOrDefault(0)
-        }
+        val deleted = deleteMmsMessages(app, matchedIds)
         return MmsCategoryDelete(deleted, threadIds)
     }
 
@@ -1135,6 +1362,7 @@ object TelephonyRepository {
         val resolver = app.contentResolver
         val smsDeleted = resolver.delete(Telephony.Sms.CONTENT_URI, null, null)
         runCatching { resolver.delete(Telephony.Mms.CONTENT_URI, null, null) }
+        MmsParts.clearAll(app)
         SmsDeliveryTracker.clear()
         runCatching { DeliveryReportStore.clear(app) }
         return smsDeleted

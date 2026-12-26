@@ -253,7 +253,7 @@ fun SmsSetupCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Contacts and notifications are optional. MMS is not supported yet.",
+                    text = "Contacts and notifications are optional. MMS picture messages can be sent once setup is complete.",
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),

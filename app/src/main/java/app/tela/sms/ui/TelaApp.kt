@@ -195,7 +195,7 @@ private fun TelaMain(viewModel: TelaViewModel) {
                 ConversationScreen(
                     conversation = conversation,
                     onBack = viewModel::closeConversation,
-                    onSend = viewModel::sendMessage,
+                    onSend = { text, attachment -> viewModel.sendMessage(text, attachment) },
                     onTrustSender = { viewModel.trustSender(conversation.id) },
                     onBlockSender = { viewModel.blockSender(conversation.id) },
                     draftPrefill = viewModel.pendingDraft,

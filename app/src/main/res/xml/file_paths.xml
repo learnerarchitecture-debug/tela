@@ -7,4 +7,8 @@
     <cache-path
         name="mms_parts"
         path="mms_parts/" />
+    <!-- Staged outgoing MMS PDUs handed to the system MMS service. -->
+    <cache-path
+        name="mms_outbox"
+        path="mms_outbox/" />
 </paths>

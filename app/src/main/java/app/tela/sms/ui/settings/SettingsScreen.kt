@@ -294,8 +294,8 @@ fun SettingsScreen(
                         InfoRow(
                             icon = Icons.Rounded.Wifi,
                             title = "MMS (picture messages)",
-                            subtitle = "Not supported yet. An incoming MMS shows a notification only; downloading, viewing and sending MMS are planned.",
-                            pillText = "Planned",
+                            subtitle = "Send photos and text as MMS through your carrier. Downloading and viewing incoming MMS are not supported yet.",
+                            pillText = "Send only",
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         CardNote(
@@ -573,7 +573,7 @@ private fun AppCard(smsReady: Boolean) {
                                 .background(TelaSaffron),
                         )
                         Text(
-                            text = if (smsReady) "Real SMS active • Vault encrypted • MMS planned" else "SMS setup needed",
+                            text = if (smsReady) "Real SMS active • MMS sending • Vault encrypted" else "SMS setup needed",
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }

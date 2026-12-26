@@ -28,6 +28,9 @@ object NotificationHelper {
     const val CHANNEL_REMINDERS = "tela_reminders"
     const val CHANNEL_SHIELD = "tela_shield"
     private const val MMS_NOTIFICATION_ID = 0x7f0f0001
+    private const val MMS_NOTIFICATION_TEXT =
+        "Tela can't download this picture message from your carrier yet. " +
+            "Open Tela to read your SMS, or send your own picture messages."
     private const val DIGEST_NOTIFICATION_ID = 0x7f0f0002
     private const val SHIELD_DIGEST_NOTIFICATION_ID = 0x7f0f0003
     private const val LEDGER_SUMMARY_NOTIFICATION_ID = 0x7f0f0004
@@ -325,10 +328,10 @@ object NotificationHelper {
             .setSmallIcon(R.drawable.ic_stat_tela)
             .setColor(BRAND_INDIGO)
             .setContentTitle("New picture message")
-            .setContentText("MMS viewing isn't supported in this build yet. Open Tela to check your SMS.")
+            .setContentText(MMS_NOTIFICATION_TEXT)
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("MMS viewing isn't supported in this build yet. Open Tela to check your SMS."),
+                    .bigText(MMS_NOTIFICATION_TEXT),
             )
             .setContentIntent(contentIntent)
             .setAutoCancel(true)

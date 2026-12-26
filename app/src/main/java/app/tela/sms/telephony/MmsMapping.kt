@@ -1,5 +1,6 @@
 package app.tela.sms.telephony
 
+import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.MessageAttachment
 
 /**
@@ -29,8 +30,57 @@ object MmsMapping {
         MESSAGE_BOX_FAILED,
     )
 
+    /**
+     * Delivery state for an outgoing MMS row. Android's MMS service writes SENT or
+     * FAILED once the carrier upload finishes; OUTBOX rows (written by other apps
+     * mid-send) are still in flight. MMS has no carrier delivery report, so a sent
+     * MMS never claims DELIVERED.
+     */
+    fun deliveryStateFor(messageBox: Int): DeliveryState = when (messageBox) {
+        MESSAGE_BOX_OUTBOX -> DeliveryState.SENDING
+        MESSAGE_BOX_FAILED -> DeliveryState.FAILED
+        else -> DeliveryState.SENT
+    }
+
+    /** Short plain-English reason shown under a failed outgoing MMS. */
+    fun failureReasonFor(messageBox: Int): String? = when (messageBox) {
+        MESSAGE_BOX_FAILED -> "The phone could not send this MMS."
+        else -> null
+    }
+
     fun senderAddress(participants: List<String>): String =
         participants.firstOrNull { it.isNotBlank() }.orEmpty()
+
+    /** SMS and MMS provider row ids hidden inside a selection of message ids. */
+    data class SelectedMessageIds(
+        val smsRowIds: List<Long>,
+        val mmsRowIds: List<Long>,
+    ) {
+        val isEmpty: Boolean get() = smsRowIds.isEmpty() && mmsRowIds.isEmpty()
+
+        /** The same rows as "sms-<id>" / "mms-<id>" keys used by the starred store. */
+        val starredIds: Set<String>
+            get() = buildSet {
+                smsRowIds.forEach { add("sms-$it") }
+                mmsRowIds.forEach { add("mms-$it") }
+            }
+    }
+
+    /**
+     * Splits a multi-select of message ids into SMS and MMS provider row ids.
+     * Ids that are not "sms-<id>" / "mms-<id>" with a positive number are ignored.
+     */
+    fun parseSelectedMessageIds(ids: List<String>): SelectedMessageIds {
+        val sms = ids
+            .filter { it.startsWith("sms-") }
+            .mapNotNull { it.removePrefix("sms-").toLongOrNull()?.takeIf { value -> value > 0L } }
+            .distinct()
+        val mms = ids
+            .filter { it.startsWith("mms-") }
+            .mapNotNull { it.removePrefix("mms-").toLongOrNull()?.takeIf { value -> value > 0L } }
+            .distinct()
+        return SelectedMessageIds(sms, mms)
+    }
 
     fun bodyFromParts(textParts: List<String>, subject: String = ""): String {
         val text = textParts.joinToString("\n") { it.trim() }.trim()

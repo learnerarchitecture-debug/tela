@@ -72,6 +72,8 @@ import app.tela.sms.telephony.SenderReputation
 import app.tela.sms.telephony.SenderReputationStore
 import app.tela.sms.telephony.MessageReminder
 import app.tela.sms.telephony.MessageReminderStore
+import app.tela.sms.telephony.MmsAttachmentPrep
+import app.tela.sms.telephony.MmsMapping
 import app.tela.sms.telephony.NotificationHelper
 import app.tela.sms.telephony.ReminderScheduler
 import app.tela.sms.telephony.SenderOverrides
@@ -1522,13 +1524,15 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Sends a real SMS through SmsManager. Returns false when the draft should stay
-     * in the composer (setup missing or blank); true once the message is queued.
+     * Sends a real SMS through SmsManager, or an MMS when [attachment] is set (the
+     * photo is prepared and uploaded through Android's system MMS service). Returns
+     * false when the draft should stay in the composer (setup missing or blank);
+     * true once the message is queued.
      */
-    fun sendMessage(text: String): Boolean {
+    fun sendMessage(text: String, attachment: MmsAttachmentPrep.Pick? = null): Boolean {
         val id = activeConversationId ?: return false
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return false
+        if (trimmed.isEmpty() && attachment == null) return false
         val app = getApplication<Application>()
         if (!smsReady) {
             actionNotice = when {
@@ -1547,17 +1551,19 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         val now = System.currentTimeMillis()
+        val isMms = attachment != null
         val signedBody = runCatching { SmsSignature.apply(app, trimmed) }.getOrDefault(trimmed)
         val optimisticId = "pending-${nextMessageId++}"
         val optimistic = Message(
             id = optimisticId,
-            body = signedBody,
+            body = if (isMms) signedBody.ifBlank { "MMS" } else signedBody,
             timeLabel = TelephonyFormatting.formatMessageTime(now),
             isOutgoing = true,
             category = TelaCategory.PERSONAL,
             status = DeliveryState.SENDING,
             timestamp = now,
             threadId = current.threadId,
+            isMms = isMms,
         )
         conversations[index] = current.copy(messages = current.messages + optimistic)
 
@@ -1570,19 +1576,34 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                         threadSubscriptionId = current.subscriptionId,
                         defaultSubscriptionId = TelephonyPermissions.defaultSmsSubscriptionId(app),
                     )
-                    TelephonyRepository.sendSms(
-                        context = app,
-                        address = current.address,
-                        body = signedBody,
-                        existingThreadId = current.threadId,
-                        requestedSubscriptionId = subscriptionId,
-                    )
+                    if (attachment == null) {
+                        TelephonyRepository.sendSms(
+                            context = app,
+                            address = current.address,
+                            body = signedBody,
+                            existingThreadId = current.threadId,
+                            requestedSubscriptionId = subscriptionId,
+                        )
+                    } else {
+                        val prepared = MmsAttachmentPrep.prepare(app, attachment)
+                        TelephonyRepository.sendMms(
+                            context = app,
+                            address = current.address,
+                            body = signedBody,
+                            attachments = listOf(prepared),
+                            requestedSubscriptionId = subscriptionId,
+                        )
+                    }
                 }
             }
             outcome.onSuccess {
                 learnAsync(current.address, ShieldFeedback.ENGAGED, trimmed)
-                TelephonyEvents.notifyChanged()
+                // An MMS row only appears once the carrier upload finishes and the
+                // system MMS service persists it; MmsStatusReceiver refreshes then.
+                // Refreshing now would drop the optimistic bubble too early.
+                if (attachment == null) TelephonyEvents.notifyChanged()
             }.onFailure { error ->
+                val fallback = if (isMms) "Could not send this MMS." else "Could not send this SMS."
                 val failedIndex = conversations.indexOfFirst { conversation ->
                     conversation.messages.any { it.id == optimisticId }
                 }
@@ -1593,7 +1614,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                             if (message.id == optimisticId) {
                                 message.copy(
                                     status = DeliveryState.FAILED,
-                                    statusReason = error.message ?: "Could not send this SMS.",
+                                    statusReason = error.message ?: fallback,
                                 )
                             } else {
                                 message
@@ -1601,7 +1622,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                         },
                     )
                 }
-                actionNotice = error.message ?: "Could not send this SMS."
+                actionNotice = error.message ?: fallback
             }
         }
         return true
@@ -1609,7 +1630,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Retries a failed outgoing message. The failed provider row is removed before
-     * queueing a fresh send so the thread does not show duplicates.
+     * queueing a fresh send so the thread does not show duplicates. Failed MMS are
+     * rebuilt from the parts the system provider still stores.
      */
     fun retryMessage(messageId: String) {
         val id = activeConversationId ?: return
@@ -1624,6 +1646,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             actionNotice = "Set Tela as your default SMS app and allow SMS permissions first."
             return
         }
+        val isMms = messageId.startsWith("mms-")
         conversations[index] = current.copy(
             messages = current.messages.map {
                 if (it.id == messageId) {
@@ -1636,28 +1659,45 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    messageId.removePrefix("sms-").toLongOrNull()
-                        ?.takeIf { messageId.startsWith("sms-") && it > 0L }
-                        ?.let { runCatching { TelephonyRepository.deleteMessage(app, it) } }
                     val subscriptionId = ContactSimStore.resolve(
                         context = app,
                         address = current.address,
                         threadSubscriptionId = current.subscriptionId,
                         defaultSubscriptionId = TelephonyPermissions.defaultSmsSubscriptionId(app),
                     )
-                    TelephonyRepository.sendSms(
-                        context = app,
-                        address = current.address,
-                        body = message.body,
-                        existingThreadId = current.threadId,
-                        requestedSubscriptionId = subscriptionId,
-                    )
+                    if (isMms) {
+                        val mmsId = messageId.removePrefix("mms-").toLongOrNull()
+                            ?.takeIf { it > 0L }
+                            ?: throw IllegalStateException("Could not resend this MMS.")
+                        val content = TelephonyRepository.loadMmsForResend(app, mmsId)
+                            ?: throw IllegalStateException("This MMS is no longer on the phone.")
+                        runCatching { TelephonyRepository.deleteMmsMessages(app, listOf(mmsId)) }
+                        TelephonyRepository.sendMms(
+                            context = app,
+                            address = current.address,
+                            body = content.body,
+                            attachments = content.attachments,
+                            requestedSubscriptionId = subscriptionId,
+                        )
+                    } else {
+                        messageId.removePrefix("sms-").toLongOrNull()
+                            ?.takeIf { messageId.startsWith("sms-") && it > 0L }
+                            ?.let { runCatching { TelephonyRepository.deleteMessage(app, it) } }
+                        TelephonyRepository.sendSms(
+                            context = app,
+                            address = current.address,
+                            body = message.body,
+                            existingThreadId = current.threadId,
+                            requestedSubscriptionId = subscriptionId,
+                        )
+                    }
                 }
             }
             outcome.onSuccess {
-                learnAsync(current.address, ShieldFeedback.ENGAGED, message.body)
-                TelephonyEvents.notifyChanged()
+                learnAsync(current.address, ShieldFeedback.ENGAGED, if (isMms) null else message.body)
+                if (!isMms) TelephonyEvents.notifyChanged()
             }.onFailure { error ->
+                val fallback = if (isMms) "Could not resend this MMS." else "Could not resend this SMS."
                 val failedIndex = conversations.indexOfFirst { it.id == id }
                 if (failedIndex >= 0) {
                     val conversation = conversations[failedIndex]
@@ -1666,7 +1706,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                             if (it.id == messageId) {
                                 it.copy(
                                     status = DeliveryState.FAILED,
-                                    statusReason = error.message ?: "Could not resend this SMS.",
+                                    statusReason = error.message ?: fallback,
                                 )
                             } else {
                                 it
@@ -1674,7 +1714,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                         },
                     )
                 }
-                actionNotice = error.message ?: "Could not resend this SMS."
+                actionNotice = error.message ?: fallback
             }
         }
     }
@@ -2566,31 +2606,31 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Deletes selected SMS rows through the Telephony provider. Individual MMS
-     * deletion is not implemented, so MMS ids are kept and reported. Returns the
-     * number of SMS rows deleted.
+     * Deletes selected SMS and MMS rows through the Telephony provider. Deleting an
+     * MMS also removes its stored parts, addresses and any local attachment copy.
+     * Returns the number of messages deleted.
      */
     fun deleteMessages(ids: List<String>): Int {
         val app = getApplication<Application>()
         if (ids.isEmpty() || !smsReady) return 0
-        val rowIds = ids
-            .mapNotNull { it.removePrefix("sms-").toLongOrNull()?.takeIf { value -> value > 0L } }
-            .distinct()
-        val mmsCount = ids.count { it.startsWith("mms-") }
-        if (rowIds.isEmpty()) {
-            actionNotice = "MMS messages cannot be deleted individually yet."
+        val selected = MmsMapping.parseSelectedMessageIds(ids)
+        if (selected.isEmpty) {
+            actionNotice = "No messages were deleted."
             return 0
         }
-        val deleted = runCatching { TelephonyRepository.deleteMessages(app, rowIds) }.getOrDefault(0)
+        val deletedSms = runCatching { TelephonyRepository.deleteMessages(app, selected.smsRowIds) }.getOrDefault(0)
+        val deletedMms = runCatching { TelephonyRepository.deleteMmsMessages(app, selected.mmsRowIds) }.getOrDefault(0)
+        val deleted = deletedSms + deletedMms
         if (deleted > 0) {
-            val deletedIds = rowIds.map { "sms-$it" }.toSet()
+            val deletedIds = selected.starredIds
             runCatching { StarredMessages.removeIds(app, deletedIds) }
             starredMessageIds = starredMessageIds - deletedIds
         }
         refreshInbox()
-        actionNotice = buildString {
-            append(if (deleted > 0) "$deleted message${if (deleted == 1) "" else "s"} deleted." else "No messages were deleted.")
-            if (mmsCount > 0) append(" MMS messages were kept (individual MMS delete is not implemented yet).")
+        actionNotice = if (deleted > 0) {
+            "$deleted message${if (deleted == 1) "" else "s"} deleted."
+        } else {
+            "No messages were deleted."
         }
         runCatching { TelaWidgetProvider.refreshAsync(app) }
         return deleted

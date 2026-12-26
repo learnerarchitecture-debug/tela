@@ -1,11 +1,15 @@
 package app.tela.sms.ui.chat
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -98,8 +102,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -134,6 +141,7 @@ import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.UpiPaymentGuard
 import app.tela.sms.data.UpiPaymentWarning
 import app.tela.sms.telephony.MessageReminder
+import app.tela.sms.telephony.MmsAttachmentPrep
 import app.tela.sms.telephony.MmsParts
 import app.tela.sms.telephony.QuickReply
 import app.tela.sms.telephony.QuietHours
@@ -151,7 +159,9 @@ import app.tela.sms.ui.contact.ContactCardDialog
 import app.tela.sms.ui.theme.CategoryTone
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
 import app.tela.sms.ui.theme.categoryTone
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -161,7 +171,7 @@ import java.util.Locale
 fun ConversationScreen(
     conversation: Conversation,
     onBack: () -> Unit,
-    onSend: (String) -> Boolean,
+    onSend: (String, MmsAttachmentPrep.Pick?) -> Boolean,
     onTrustSender: () -> Unit,
     onBlockSender: () -> Unit,
     draftPrefill: String? = null,
@@ -226,9 +236,40 @@ fun ConversationScreen(
     var showQuickReplies by remember { mutableStateOf(false) }
     var showDetailsFor by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingOutgoingAttachment by remember { mutableStateOf<MmsAttachmentPrep.Pick?>(null) }
 
     BackHandler {
         if (selectedIds.isNotEmpty()) selectedIds = emptySet() else onBack()
+    }
+
+    // Photo picker for MMS attachments: the modern photo picker when the device
+    // has one, otherwise the standard image document picker.
+    val photoPickerAvailable = remember(context) {
+        runCatching {
+            ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)
+        }.getOrDefault(false)
+    }
+    val visualMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) pendingOutgoingAttachment = attachmentPickFrom(context, uri)
+    }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) pendingOutgoingAttachment = attachmentPickFrom(context, uri)
+    }
+    val openAttachmentPicker: () -> Unit = {
+        if (photoPickerAvailable) {
+            val started = runCatching {
+                visualMediaPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }.isSuccess
+            if (!started) imagePicker.launch("image/*")
+        } else {
+            imagePicker.launch("image/*")
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -379,19 +420,19 @@ fun ConversationScreen(
                             conversation = conversation,
                             draft = draft,
                             onDraftChange = { draft = it },
+                            attachment = pendingOutgoingAttachment,
+                            onRemoveAttachment = { pendingOutgoingAttachment = null },
                             onSend = {
                                 val trimmed = draft.trim()
-                                if (trimmed.isNotEmpty() && onSend(trimmed)) {
+                                val attachment = pendingOutgoingAttachment
+                                if ((trimmed.isNotEmpty() || attachment != null) &&
+                                    onSend(trimmed, attachment)
+                                ) {
                                     draft = ""
+                                    pendingOutgoingAttachment = null
                                 }
                             },
-                            onAttach = {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        "MMS attachments are not supported yet in this build",
-                                    )
-                                }
-                            },
+                            onAttach = openAttachmentPicker,
                             scheduledCount = scheduledCount,
                             onOpenTemplates = { showTemplates = true },
                             onOpenSchedule = { showSchedule = true },
@@ -608,8 +649,7 @@ fun ConversationScreen(
                     buildString {
                         append("This removes the selected message${if (count == 1) "" else "s"} from this phone's SMS app.")
                         if (mmsCount > 0) {
-                            append(" MMS messages cannot be deleted individually yet, so ")
-                            append(if (mmsCount == 1) "1 MMS message is kept." else "$mmsCount MMS messages are kept.")
+                            append(if (mmsCount == 1) " The MMS photo and text are removed too." else " The $mmsCount MMS photos and texts are removed too.")
                         }
                         append(" Any stars on deleted messages are removed too.")
                     },
@@ -2252,7 +2292,7 @@ private fun EmptyThread(modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Type a message below to send a real SMS from your SIM. Replies arrive in this thread.",
+            text = "Type a message below to send a real SMS from your SIM, or attach a photo to send an MMS. Replies arrive in this thread.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -2267,18 +2307,30 @@ private fun MessageComposer(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onAttach: () -> Unit,
+    attachment: MmsAttachmentPrep.Pick? = null,
+    onRemoveAttachment: () -> Unit = {},
     scheduledCount: Int = 0,
     onOpenTemplates: () -> Unit = {},
     onOpenSchedule: () -> Unit = {},
     onOpenQuickReplies: () -> Unit = {},
 ) {
     val smsInfo = remember(draft) { SmsEncoder.analyze(draft) }
+    val isMms = attachment != null
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            attachment?.let { pick ->
+                PendingAttachmentChip(
+                    pick = pick,
+                    onRemove = onRemoveAttachment,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2339,7 +2391,7 @@ private fun MessageComposer(
                     modifier = Modifier.weight(1f),
                     placeholder = {
                         Text(
-                            text = "SMS via ${conversation.simLabel.substringBefore(" •")}",
+                            text = "${if (isMms) "MMS" else "SMS"} via ${conversation.simLabel.substringBefore(" •")}",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2361,7 +2413,7 @@ private fun MessageComposer(
                 )
                 FilledIconButton(
                     onClick = onSend,
-                    enabled = draft.isNotBlank(),
+                    enabled = draft.isNotBlank() || isMms,
                     modifier = Modifier.size(48.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -2373,11 +2425,24 @@ private fun MessageComposer(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send message",
+                        contentDescription = if (isMms) "Send MMS" else "Send message",
                     )
                 }
             }
-            if (draft.isNotEmpty()) {
+            if (isMms) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = "MMS with photo • compressed on this phone to fit carrier limits",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (draft.isNotEmpty()) {
                 val partLabel = if (smsInfo.parts == 1) "1 SMS part" else "${smsInfo.parts} SMS parts"
                 Row(
                     modifier = Modifier
@@ -2396,6 +2461,119 @@ private fun MessageComposer(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Builds the attachment hand-off for the composer from a picked image URI. The
+ * bytes are read later, on a background thread, when the message is sent.
+ */
+private fun attachmentPickFrom(
+    context: android.content.Context,
+    uri: android.net.Uri,
+): MmsAttachmentPrep.Pick {
+    val resolver = context.contentResolver
+    val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
+    var displayName: String? = null
+    var sizeBytes: Long? = null
+    runCatching {
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (cursor.moveToFirst()) {
+                if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                    displayName = cursor.getString(nameIndex)
+                }
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                    sizeBytes = cursor.getLong(sizeIndex)
+                }
+            }
+        }
+    }
+    return MmsAttachmentPrep.Pick(
+        uri = uri,
+        displayName = displayName,
+        mimeType = mimeType,
+        sizeBytes = sizeBytes,
+    )
+}
+
+/** Small preview of the photo queued for an MMS, with a remove button. */
+@Composable
+private fun PendingAttachmentChip(
+    pick: MmsAttachmentPrep.Pick,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var bitmap by remember(pick.uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(pick.uri) {
+        bitmap = null
+        bitmap = withContext(Dispatchers.IO) {
+            MmsAttachmentPrep.loadPreview(context.applicationContext, pick)
+        }
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = scheme.surfaceContainerLow,
+        contentColor = scheme.onSurface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val image = bitmap
+            if (image != null) {
+                Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = "Attached photo preview",
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.AttachFile,
+                    contentDescription = "Attached photo",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = pick.displayName?.takeIf { it.isNotBlank() } ?: "Photo",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "MMS attachment",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            IconButton(onClick = onRemove) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove photo",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

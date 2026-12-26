@@ -78,6 +78,31 @@ object MmsParts {
         }.getOrNull()
     }
 
+    /**
+     * Deletes the local copies Tela made of specific stored parts. Called when
+     * those messages are deleted so no attachment copy outlives its message.
+     */
+    fun clearPartCache(context: Context, partIds: Collection<Long>) {
+        val ids = partIds.filter { it > 0L }.distinct()
+        if (ids.isEmpty()) return
+        runCatching {
+            val dir = File(context.applicationContext.cacheDir, "mms_parts")
+            dir.listFiles()?.forEach { file ->
+                if (ids.any { file.name.startsWith("$it-") }) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    /** Clean Slate: deletes every local part copy Tela made. */
+    fun clearAll(context: Context) {
+        runCatching {
+            val dir = File(context.applicationContext.cacheDir, "mms_parts")
+            dir.listFiles()?.forEach { file -> runCatching { file.delete() } }
+        }
+    }
+
     private fun calculateSample(width: Int, height: Int, maxDimension: Int): Int {
         if (width <= 0 || height <= 0) return 1
         var sample = 1

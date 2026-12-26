@@ -1,5 +1,6 @@
 package app.tela.sms.telephony
 
+import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.MessageAttachment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -73,5 +74,43 @@ class MmsMappingTest {
         assertEquals("MMS failed", MmsMapping.previewFallback(5)) // FAILED
         assertEquals("MMS queued", MmsMapping.previewFallback(4)) // OUTBOX
         assertEquals("MMS", MmsMapping.previewFallback(1)) // INBOX
+    }
+
+    @Test
+    fun `deliveryStateFor maps outgoing boxes and never claims delivered`() {
+        assertEquals(DeliveryState.SENDING, MmsMapping.deliveryStateFor(MmsMapping.MESSAGE_BOX_OUTBOX))
+        assertEquals(DeliveryState.FAILED, MmsMapping.deliveryStateFor(MmsMapping.MESSAGE_BOX_FAILED))
+        assertEquals(DeliveryState.SENT, MmsMapping.deliveryStateFor(MmsMapping.MESSAGE_BOX_SENT))
+        assertEquals(DeliveryState.SENT, MmsMapping.deliveryStateFor(MmsMapping.MESSAGE_BOX_INBOX))
+    }
+
+    @Test
+    fun `failureReasonFor only explains failures`() {
+        assertEquals(
+            "The phone could not send this MMS.",
+            MmsMapping.failureReasonFor(MmsMapping.MESSAGE_BOX_FAILED),
+        )
+        assertEquals(null, MmsMapping.failureReasonFor(MmsMapping.MESSAGE_BOX_SENT))
+        assertEquals(null, MmsMapping.failureReasonFor(MmsMapping.MESSAGE_BOX_OUTBOX))
+    }
+
+    @Test
+    fun `parseSelectedMessageIds splits sms and mms rows`() {
+        val selected = MmsMapping.parseSelectedMessageIds(
+            listOf("sms-12", "mms-7", "sms-12", "junk", "sms-0", "mms-3"),
+        )
+        assertEquals(listOf(12L), selected.smsRowIds)
+        assertEquals(listOf(7L, 3L), selected.mmsRowIds)
+        assertFalse(selected.isEmpty)
+        assertEquals(setOf("sms-12", "mms-7", "mms-3"), selected.starredIds)
+    }
+
+    @Test
+    fun `parseSelectedMessageIds handles empty and invalid selections`() {
+        val empty = MmsMapping.parseSelectedMessageIds(emptyList())
+        assertTrue(empty.isEmpty)
+        assertEquals(emptySet<String>(), empty.starredIds)
+        val invalid = MmsMapping.parseSelectedMessageIds(listOf("sms-", "mms-x", "pending-9"))
+        assertTrue(invalid.isEmpty)
     }
 }

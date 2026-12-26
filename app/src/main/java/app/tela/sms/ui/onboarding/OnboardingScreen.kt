@@ -90,7 +90,7 @@ private val pages = listOf(
     OnboardPage(
         eyebrow = "PRIVATE BY DESIGN",
         title = "Local first. Source from v1.1.",
-        body = "Tela reads and sends real SMS on your phone with no ads, no trackers and no cloud inbox. MMS is still not built. Tela Vault encrypts Tela's local settings, drafts and backups with Android Keystore, and app lock is available in Settings. The source is public, with GPL-3.0 planned from v1.1.",
+        body = "Tela reads and sends real SMS on your phone and sends MMS picture messages, with no ads, no trackers and no cloud inbox. Tela Vault encrypts Tela's local settings, drafts and backups with Android Keystore, and app lock is available in Settings. The source is public, with GPL-3.0 planned from v1.1.",
         features = listOf(
             "No ads, trackers or cloud inbox",
             "Encrypted Vault & app lock",

@@ -6,8 +6,9 @@ import android.content.Intent
 import android.provider.Telephony
 
 /**
- * Required default-SMS-app receiver for MMS WAP push notifications. MMS download
- * and viewing are not implemented yet, so this only posts an honest notification.
+ * Required default-SMS-app receiver for MMS WAP push notifications. Tela sends
+ * MMS but does not download incoming MMS from the carrier, so this only posts an
+ * honest notification instead of fetching the message.
  */
 class MmsWapPushReceiver : BroadcastReceiver() {
 
