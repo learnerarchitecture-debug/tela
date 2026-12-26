@@ -1,3 +1,5 @@
+@file:Suppress("ExifInterface")
+
 package app.tela.sms.telephony
 
 import android.content.Context

@@ -1081,7 +1081,12 @@ object TelephonyRepository {
      * Deletes MMS rows from the system MMS provider, including their part rows
      * (and the stored part files), their address rows and any local copy Tela made
      * of a part for opening. Returns the number of message rows deleted.
+     *
+     * The MMS part and addr URIs are flagged NewApi by lint, but the provider has
+     * served these paths since API 19; the rest of the MMS read path suppresses the
+     * same check.
      */
+    @SuppressLint("NewApi")
     fun deleteMmsMessages(context: Context, rowIds: Collection<Long>): Int {
         val ids = rowIds.filter { it > 0L }.distinct()
         if (ids.isEmpty()) return 0

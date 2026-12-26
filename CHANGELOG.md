@@ -13,6 +13,65 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha08] - 2026-12-26
+
+MMS release: send picture messages and delete individual MMS, plus a test and
+polish pass. Real on-device SMS is unchanged. Everything new runs on the phone;
+0 sent to cloud by Tela.
+
+### Added
+
+- **Send MMS (text plus one photo).** The conversation composer gains an attach
+  button. A picked photo is read, downscaled and re-encoded as JPEG on this
+  phone so the message fits inside the size a carrier MMSC accepts (about 280 KB
+  per photo). Tela composes the MMS SendReq PDU itself and hands it to Android's
+  system MMS service, which uploads it over the carrier's MMS APN. Tela never
+  talks to the MMSC and never uploads your photo or message itself.
+- **MMS send status and retry.** An outgoing MMS shows Sending, then Sent, or
+  Failed with a Retry action. When Tela is the default SMS app, Android's MMS
+  service writes the outgoing row (sent or failed) once the upload finishes. MMS
+  has no carrier delivery report, so Tela never claims Delivered or Read for an
+  MMS. A failed MMS is resent by rebuilding it from the parts the provider still
+  stores.
+- **Delete individual MMS.** Multi-select delete now removes MMS messages too:
+  the row, its stored parts and part files, its address rows and any local copy
+  Tela made of a part, plus any stars on it. Thread delete, category delete and
+  Clean Slate reuse the same cleanup.
+- **Instrumented and UI tests.** New `androidTest` sources cover MMS staging
+  (FileProvider round-trip, grant targets, stale-file cleanup) and the composer
+  (attach button present, send disabled until there is text or a photo). They
+  compile with the app and run with `connectedDebugAndroidTest`.
+- **MMS unit tests.** A test-only WAP/WSP parser round-trips the composed PDU
+  byte-for-byte (headers, parts, long names, large attachments); attachment
+  preparation and the MMS message-box to delivery-state mapping and delete-id
+  parsing are unit tested without a device.
+
+### Changed
+
+- **Settings simplification.** App lock, security health, screenshot protection
+  and privacy locks share one "Privacy & security" heading; manual and scheduled
+  backups share one "Backup & restore" section; spacing is tighter. No feature
+  removed.
+- **Ledger simplification.** The monthly-summary toggle and CSV export merge into
+  one compact controls card; list spacing is tighter. Every feature is unchanged.
+- **Honest strings.** Settings, onboarding and setup text now say MMS sending is
+  supported while incoming MMS download is not.
+- `versionCode` 18 -> 19, `versionName` `3.0.0-alpha07` -> `3.0.0-alpha08`.
+
+### Honest limits
+
+- MMS send supports text plus one photo per message; a photo that cannot fit the
+  cap is refused with a plain message rather than sent broken.
+- MMS delivery status is carrier-dependent (Sent or Failed only); Tela never
+  shows Delivered or Read for MMS and never fakes SMS "Read" receipts.
+- Sending MMS needs mobile data and a carrier MMS plan; with either off, the send
+  fails and Tela says so.
+- Incoming MMS download and viewing (WAP push retrieval) is still not implemented;
+  an incoming MMS shows a notification only.
+- Real carrier MMS end-to-end behavior could not be verified in this build
+  environment (no attached device or carrier); it relies on Android's documented
+  `SmsManager.sendMultimediaMessage` API and the system MMS service.
+
 ## [3.0.0-alpha07] - 2026-12-26
 
 One combined "everyday power" release covering four bundles: Inbox Mastery, a

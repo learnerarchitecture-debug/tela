@@ -1,6 +1,10 @@
 # Tela v3.0 — Feature Proposals
 
-> **Status: in progress.** `3.0.0-alpha07` is a combined everyday-power release
+> **Status: in progress.** `3.0.0-alpha08` adds MMS send (text plus one photo,
+> composed on-device and uploaded through Android's system MMS service),
+> per-message MMS delete, instrumented/UI test sources and a Settings/Ledger
+> simplification pass. Incoming MMS download is still not implemented.
+> `3.0.0-alpha07` is a combined everyday-power release
 > covering four bundles: Inbox Mastery (Saved messages, multi-select actions,
 > message details, forward as a new SMS, custom quick replies, inbox search
 > filters, swipe pin/archive and thread export), the Shield evidence pack
@@ -36,9 +40,10 @@
 > UI for windows still planned — and an encrypted rule/template transfer codec without file
 > UI yet); privacy locks (per-category app-lock gate, hidden conversations, clipboard vault);
 > outgoing SMS signature; and Material You dynamic colour. The message-reminder store is
-> groundwork only (no reminders UI or alarms yet). The remaining items below are still
-> planned; the hardware/training-dependent ones (on-device ML model, MMS send, WAP
-> retrieval, voice transcription, translation, Wear OS) are explicitly **not** implemented and
+> groundwork only (no reminders UI or alarms yet). MMS send (text plus one photo) and
+> per-message MMS delete shipped in `3.0.0-alpha08`. The remaining items below are still
+> planned; the hardware/training-dependent ones (on-device ML model, incoming MMS WAP
+> retrieval/download, voice transcription, translation, Wear OS) are explicitly **not** implemented and
 > are never presented as shipped. Each future increment ships as `3.0.0-alphaNN` with tests and
 > an updated changelog.
 
