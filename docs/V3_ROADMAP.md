@@ -1,10 +1,19 @@
 # Tela v3.0 — Feature Proposals
 
-> **Status: in progress.** `3.0.0-alpha06` ships Shield smarts and everyday
-> quick wins: Shield sensitivity (Low / Balanced / Strict), a count-only weekly
-> Shield digest, inline UPI payment-request warnings, report-fraud access on
-> spam threads, message reminders, a count-only home-screen widget, one-tap OTP
-> copy from notifications and an emergency-lock Quick Settings tile.
+> **Status: in progress.** `3.0.0-alpha07` is a combined everyday-power release
+> covering four bundles: Inbox Mastery (Saved messages, multi-select actions,
+> message details, forward as a new SMS, custom quick replies, inbox search
+> filters, swipe pin/archive and thread export), the Shield evidence pack
+> (redacted evidence export and share with trusted contact), Ledger bills and
+> subscriptions (bill due-date reminders, refund and failed-payment matches,
+> search and filters, optional count-only monthly summary) and Vault health
+> (screenshot-protection presets, scheduled encrypted backups with retention and
+> Security Health 2.0 checks). Real on-device SMS is unchanged.
+> `3.0.0-alpha06` shipped Shield sensitivity (Low / Balanced / Strict), a
+> count-only weekly Shield digest, inline UPI payment-request warnings,
+> report-fraud access on spam threads, message reminders, a count-only
+> home-screen widget, one-tap OTP copy from notifications and an emergency-lock
+> Quick Settings tile.
 > `3.0.0-alpha05` was an update-channel release: an
 > available update can no longer nag or pile up - you can skip a version, dismiss a
 > failed check, and automatic checks are throttled to at most once every 6 hours.

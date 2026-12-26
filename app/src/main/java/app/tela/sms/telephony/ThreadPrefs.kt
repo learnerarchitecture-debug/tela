@@ -63,6 +63,16 @@ object ThreadPrefs {
         return muted
     }
 
+    /** Sets the secure flag explicitly (used by the screenshot-protection presets). */
+    @Synchronized
+    fun setSecured(context: Context, threadId: Long, secured: Boolean): Boolean {
+        if (threadId <= 0L) return false
+        val current = securedThreadIds(context).toMutableSet()
+        if (secured) current.add(threadId) else current.remove(threadId)
+        SecureStore.putStringSet(context, KEY_SECURED, current.map(Long::toString).toSet())
+        return secured
+    }
+
     @Synchronized
     fun toggleSecure(context: Context, threadId: Long): Boolean {
         if (threadId <= 0L) return false

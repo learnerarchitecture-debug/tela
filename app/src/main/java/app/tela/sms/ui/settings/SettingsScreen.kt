@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,8 +89,11 @@ import androidx.compose.ui.unit.sp
 import app.tela.sms.BuildConfig
 import app.tela.sms.R
 import app.tela.sms.data.CleanSlateScope
+import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.ThemeMode
+import app.tela.sms.telephony.QuickReplyStore
 import app.tela.sms.telephony.QuietHours
+import app.tela.sms.telephony.ScheduledBackup
 import app.tela.sms.ui.SmsSetupActions
 import app.tela.sms.ui.SmsSetupCard
 import app.tela.sms.ui.TelaViewModel
@@ -305,6 +309,10 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "quick-replies") {
+                QuickRepliesCard(viewModel = viewModel)
+            }
+
             item(key = "security") {
                 SecuritySection(
                     viewModel = viewModel,
@@ -322,6 +330,10 @@ fun SettingsScreen(
                 )
             }
 
+            item(key = "screenshot-protection") {
+                ScreenshotProtectionCard(viewModel = viewModel)
+            }
+
             item(key = "privacy-locks") {
                 PrivacyLocksSection(viewModel = viewModel)
             }
@@ -331,6 +343,10 @@ fun SettingsScreen(
                     onExport = { showExportPassphraseDialog = true },
                     onImport = { importLauncher.launch(arrayOf("*/*")) },
                 )
+            }
+
+            item(key = "scheduled-backup") {
+                ScheduledBackupCard(viewModel = viewModel)
             }
 
             item(key = "flow") {
@@ -1890,6 +1906,248 @@ private fun CleanSlateDialog(
 }
 
 @Composable
+private fun QuickRepliesCard(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    val replies = viewModel.quickReplies
+    var draftText by remember { mutableStateOf("") }
+    Column {
+        SettingsSectionTitle("Quick replies")
+        SettingsCard {
+            Text(
+                text = "Your own one-tap phrases for the conversation composer. Stored encrypted on this " +
+                    "phone. Up to ${QuickReplyStore.MAX_REPLIES} replies of ${QuickReplyStore.MAX_TEXT_LENGTH} characters.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                lineHeight = 18.sp,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { if (it.length <= QuickReplyStore.MAX_TEXT_LENGTH) draftText = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Add a quick reply") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (viewModel.addQuickReply(draftText)) draftText = ""
+                    },
+                    enabled = draftText.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text("Add")
+                }
+            }
+            if (replies.isEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "No quick replies yet. Add one above, then tap Quick replies in any conversation.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            } else {
+                Spacer(modifier = Modifier.height(6.dp))
+                replies.forEach { reply ->
+                    SettingDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = reply.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(onClick = { viewModel.removeQuickReply(reply.id) }) {
+                            Text("Delete")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenshotProtectionCard(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    val securedCount = viewModel.securedThreadIdSet().size
+    Column {
+        SettingsSectionTitle("Screenshot protection")
+        SettingsCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RowIcon(icon = Icons.Rounded.Lock)
+                Spacer(modifier = Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (securedCount == 0) {
+                            "No conversations protected"
+                        } else {
+                            "$securedCount conversation${if (securedCount == 1) "" else "s"} protected"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Blocks screenshots and screen recording while a protected conversation is open. " +
+                            "On Android 12+ it also hides the conversation in the recent-apps preview.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { viewModel.applyScreenshotProtection(setOf(TelaCategory.OTP), true) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Text("OTP", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.applyScreenshotProtection(setOf(TelaCategory.TRANSACTIONS), true) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Text("Transactions", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.applyScreenshotProtection(setOf(TelaCategory.SPAM, TelaCategory.FRAUD), true)
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Text("Spam & fraud", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.applyScreenshotProtection(null, true) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Text("All chats", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Protection is per conversation; each chat can also be toggled from its menu.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (securedCount > 0) {
+                    TextButton(onClick = { viewModel.applyScreenshotProtection(null, false) }) {
+                        Text("Turn off all")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduledBackupCard(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    val days = viewModel.scheduledBackupDays
+    val backupCount = viewModel.backupFileCount()
+    val lastRun = viewModel.scheduledBackupLastRunLabel()
+    var runMessage by remember { mutableStateOf<String?>(null) }
+    val intervals = listOf(
+        0 to "Off",
+        ScheduledBackup.INTERVAL_7_DAYS to "7 days",
+        ScheduledBackup.INTERVAL_14_DAYS to "14 days",
+        ScheduledBackup.INTERVAL_30_DAYS to "30 days",
+    )
+    Column {
+        SettingsSectionTitle("Scheduled backups")
+        SettingsCard {
+            Text(
+                text = "On a schedule, Tela saves a device-key encrypted backup of your conversations to this " +
+                    "phone's app storage and keeps the newest ${ScheduledBackup.KEEP_COUNT}. Timing is inexact " +
+                    "and catches up when you open Tela. Nothing leaves the phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                lineHeight = 18.sp,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(intervals.size) { index ->
+                    val (value, label) = intervals[index]
+                    val selected = days == value
+                    FilterChip(
+                        selected = selected,
+                        onClick = { viewModel.updateScheduledBackupDays(value) },
+                        label = { Text(label, maxLines = 1) },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = scheme.surfaceContainerLow,
+                            labelColor = scheme.onSurfaceVariant,
+                            selectedContainerColor = scheme.primary,
+                            selectedLabelColor = scheme.onPrimary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = scheme.outlineVariant,
+                            selectedBorderColor = scheme.primary,
+                        ),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = buildString {
+                    append("$backupCount encrypted backup${if (backupCount == 1) "" else "s"} on this phone")
+                    if (lastRun != null) append("  •  Last run $lastRun")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+            val message = runMessage
+            if (message != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.primary,
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    viewModel.runBackupNow { _, resultMessage -> runMessage = resultMessage }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Back up now", style = MaterialTheme.typography.labelLarge)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            CardNote(
+                "Scheduled backups are encrypted with this phone's key (no passphrase). To move a backup to a " +
+                    "new phone, use Export above with a passphrase. Automatic copies beyond " +
+                    "${ScheduledBackup.KEEP_COUNT} are deleted.",
+            )
+        }
+    }
+}
+
+@Composable
 private fun SecurityHealthCard(
     viewModel: TelaViewModel,
     onEnableAppLock: () -> Unit,
@@ -1934,6 +2192,11 @@ private fun SecurityHealthCard(
                             "Hide OTP on lock screen" -> viewModel.updateHideOtpOnLockScreen(true)
                             "Clipboard OTP guard" -> viewModel.updateClipboardGuardEnabled(true)
                             "Tela Shield" -> viewModel.updateShieldEnabled(true)
+                            "Screenshot protection" ->
+                                viewModel.applyScreenshotProtection(
+                                    setOf(TelaCategory.OTP, TelaCategory.TRANSACTIONS),
+                                    true,
+                                )
                         }
                     },
                 )

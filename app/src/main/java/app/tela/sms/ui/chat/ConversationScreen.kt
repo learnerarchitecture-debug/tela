@@ -2,8 +2,13 @@ package app.tela.sms.ui.chat
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,14 +37,23 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Quickreply
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -121,6 +135,7 @@ import app.tela.sms.data.UpiPaymentGuard
 import app.tela.sms.data.UpiPaymentWarning
 import app.tela.sms.telephony.MessageReminder
 import app.tela.sms.telephony.MmsParts
+import app.tela.sms.telephony.QuickReply
 import app.tela.sms.telephony.QuietHours
 import app.tela.sms.telephony.ReminderPreset
 import app.tela.sms.telephony.ReminderScheduler
@@ -181,9 +196,17 @@ fun ConversationScreen(
     reminders: List<MessageReminder> = emptyList(),
     onAddReminder: (String, Long) -> Boolean = { _, _ -> false },
     onDeleteReminder: (String) -> Unit = {},
+    starredMessageIds: Set<String> = emptySet(),
+    onSetMessagesStarred: (List<String>, Boolean) -> Unit = { _, _ -> },
+    onForwardMessage: (String) -> Unit = {},
+    onDeleteMessages: (List<String>) -> Int = { 0 },
+    quickReplies: List<QuickReply> = emptyList(),
+    exportThreadFileName: (Boolean) -> String = { if (it) "tela-thread.json" else "tela-thread.txt" },
+    onExportThread: (android.net.Uri, Boolean, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, _, _ -> },
+    fraudEvidenceFileName: () -> String = { "tela-evidence.txt" },
+    fraudEvidenceText: () -> String? = { null },
+    onExportFraudEvidence: (android.net.Uri, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
 ) {
-    BackHandler(onBack = onBack)
-
     var showTemplates by remember { mutableStateOf(false) }
     var showSchedule by remember { mutableStateOf(false) }
     var showDnd by remember { mutableStateOf(false) }
@@ -197,9 +220,59 @@ fun ConversationScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var draft by rememberSaveable(conversation.id) { mutableStateOf(initialDraft) }
+    var selectedIds by remember(conversation.id) { mutableStateOf(emptySet<String>()) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
+    var showQuickReplies by remember { mutableStateOf(false) }
+    var showDetailsFor by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (selectedIds.isNotEmpty()) selectedIds = emptySet() else onBack()
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        val request = pendingExport
+        pendingExport = null
+        if (uri != null && request != null) {
+            onExportThread(uri, request.first, request.second) { _, message ->
+                scope.launch { snackbarHostState.showSnackbar(message) }
+            }
+        }
+    }
+    val evidenceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            onExportFraudEvidence(uri) { _, message ->
+                scope.launch { snackbarHostState.showSnackbar(message) }
+            }
+        }
+    }
+    val shareEvidence = {
+        val text = fraudEvidenceText()
+        if (text.isNullOrBlank()) {
+            scope.launch { snackbarHostState.showSnackbar("No evidence summary is available yet.") }
+        } else {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Suspected fraud message summary")
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            val chooser = Intent.createChooser(send, "Share evidence summary")
+            if (context !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(chooser) }.onFailure {
+                scope.launch { snackbarHostState.showSnackbar("No app available to share.") }
+            }
+        }
+    }
     val flagged = conversation.category == TelaCategory.FRAUD || conversation.category == TelaCategory.SPAM
     val latestTimestamp = conversation.messages.lastOrNull()?.timestamp ?: 0L
     val dateHeader = remember(latestTimestamp) { TelephonyFormatting.formatDateHeader(latestTimestamp) }
+    val selectedMessages = conversation.messages.filter { it.id in selectedIds }
+    val allSelectedStarred = selectedMessages.isNotEmpty() && selectedMessages.all { it.id in starredMessageIds }
 
     LaunchedEffect(draft) {
         onDraftChanged(draft)
@@ -242,47 +315,89 @@ fun ConversationScreen(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
-                    ConversationTopBar(
-                        conversation = conversation,
-                        isMuted = isMuted,
-                        isSecured = isSecured,
-                        isHidden = isHidden,
-                        isArchived = isArchived,
-                        contactDndActive = contactDnd?.enabled == true,
-                        onBack = onBack,
-                        onTogglePin = onTogglePin,
-                        onToggleMute = onToggleMute,
-                        onToggleSecure = onToggleSecure,
-                        onToggleHidden = onToggleHidden,
-                        onToggleArchive = onToggleArchive,
-                        onOpenDnd = { showDnd = true },
-                        onOpenContactCard = { showContactCard = true },
-                        reminderCount = reminders.size,
-                        onOpenReminders = { showReminders = true },
-                    )
+                    if (selectedIds.isNotEmpty()) {
+                        SelectionTopBar(
+                            count = selectedMessages.size,
+                            allStarred = allSelectedStarred,
+                            onClose = { selectedIds = emptySet() },
+                            onStar = {
+                                onSetMessagesStarred(selectedMessages.map { it.id }, !allSelectedStarred)
+                            },
+                            onDelete = { showDeleteConfirm = true },
+                        )
+                    } else {
+                        ConversationTopBar(
+                            conversation = conversation,
+                            isMuted = isMuted,
+                            isSecured = isSecured,
+                            isHidden = isHidden,
+                            isArchived = isArchived,
+                            contactDndActive = contactDnd?.enabled == true,
+                            onBack = onBack,
+                            onTogglePin = onTogglePin,
+                            onToggleMute = onToggleMute,
+                            onToggleSecure = onToggleSecure,
+                            onToggleHidden = onToggleHidden,
+                            onToggleArchive = onToggleArchive,
+                            onOpenDnd = { showDnd = true },
+                            onOpenContactCard = { showContactCard = true },
+                            reminderCount = reminders.size,
+                            onOpenReminders = { showReminders = true },
+                            onOpenExport = { showExportDialog = true },
+                            onOpenQuickReplies = { showQuickReplies = true },
+                        )
+                    }
                 },
                 bottomBar = {
-                    MessageComposer(
-                        conversation = conversation,
-                        draft = draft,
-                        onDraftChange = { draft = it },
-                        onSend = {
-                            val trimmed = draft.trim()
-                            if (trimmed.isNotEmpty() && onSend(trimmed)) {
-                                draft = ""
-                            }
-                        },
-                        onAttach = {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    "MMS attachments are not supported yet in this build",
-                                )
-                            }
-                        },
-                        scheduledCount = scheduledCount,
-                        onOpenTemplates = { showTemplates = true },
-                        onOpenSchedule = { showSchedule = true },
-                    )
+                    if (selectedIds.isNotEmpty()) {
+                        SelectionActionBar(
+                            singleSelected = selectedMessages.size == 1,
+                            onDetails = { selectedMessages.singleOrNull()?.let { showDetailsFor = it.id } },
+                            onForward = {
+                                val message = selectedMessages.singleOrNull()
+                                if (message != null && message.body.isNotBlank()) {
+                                    selectedIds = emptySet()
+                                    onForwardMessage(message.body)
+                                } else {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("This message has no text to forward.")
+                                    }
+                                }
+                            },
+                            onCopy = {
+                                val copied = selectedMessages.joinToString("\n") { it.body }.trim()
+                                if (copied.isNotEmpty()) {
+                                    clipboard.setText(AnnotatedString(copied))
+                                    scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
+                                } else {
+                                    scope.launch { snackbarHostState.showSnackbar("Nothing to copy") }
+                                }
+                            },
+                        )
+                    } else {
+                        MessageComposer(
+                            conversation = conversation,
+                            draft = draft,
+                            onDraftChange = { draft = it },
+                            onSend = {
+                                val trimmed = draft.trim()
+                                if (trimmed.isNotEmpty() && onSend(trimmed)) {
+                                    draft = ""
+                                }
+                            },
+                            onAttach = {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        "MMS attachments are not supported yet in this build",
+                                    )
+                                }
+                            },
+                            scheduledCount = scheduledCount,
+                            onOpenTemplates = { showTemplates = true },
+                            onOpenSchedule = { showSchedule = true },
+                            onOpenQuickReplies = { showQuickReplies = true },
+                        )
+                    }
                 },
             ) { innerPadding ->
                 Column(
@@ -300,6 +415,8 @@ fun ConversationScreen(
                             } else {
                                 null
                             },
+                            onShareWithTrustedContact = { shareEvidence() },
+                            onExportEvidence = { evidenceLauncher.launch(fraudEvidenceFileName()) },
                         )
                     }
 
@@ -343,6 +460,16 @@ fun ConversationScreen(
                                     },
                                     onRetry = { onRetryMessage(message.id) },
                                     onOpenAttachment = { attachment -> pendingAttachment = attachment },
+                                    isStarred = message.id in starredMessageIds,
+                                    isSelectionMode = selectedIds.isNotEmpty(),
+                                    isSelected = message.id in selectedIds,
+                                    onToggleSelect = {
+                                        selectedIds = if (message.id in selectedIds) {
+                                            selectedIds - message.id
+                                        } else {
+                                            selectedIds + message.id
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -433,6 +560,380 @@ fun ConversationScreen(
             },
         )
     }
+
+    if (showExportDialog) {
+        ExportThreadDialog(
+            onDismiss = { showExportDialog = false },
+            onConfirm = { json, redactOtp ->
+                showExportDialog = false
+                pendingExport = json to redactOtp
+                runCatching { exportLauncher.launch(exportThreadFileName(json)) }
+                    .onFailure {
+                        pendingExport = null
+                        scope.launch { snackbarHostState.showSnackbar("No file picker available.") }
+                    }
+            },
+        )
+    }
+
+    if (showQuickReplies) {
+        QuickRepliesDialog(
+            quickReplies = quickReplies,
+            onPick = { reply ->
+                draft = if (draft.isBlank()) reply.text else draft.trimEnd() + " " + reply.text
+                showQuickReplies = false
+            },
+            onDismiss = { showQuickReplies = false },
+        )
+    }
+
+    val detailsId = showDetailsFor
+    val detailMessage = detailsId?.let { id -> conversation.messages.firstOrNull { it.id == id } }
+    if (detailMessage != null) {
+        MessageDetailsDialog(
+            conversation = conversation,
+            message = detailMessage,
+            onDismiss = { showDetailsFor = null },
+        )
+    }
+
+    if (showDeleteConfirm) {
+        val mmsCount = selectedIds.count { it.startsWith("mms-") }
+        val count = selectedIds.size
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(if (count == 1) "Delete this message?" else "Delete $count messages?") },
+            text = {
+                Text(
+                    buildString {
+                        append("This removes the selected message${if (count == 1) "" else "s"} from this phone's SMS app.")
+                        if (mmsCount > 0) {
+                            append(" MMS messages cannot be deleted individually yet, so ")
+                            append(if (mmsCount == 1) "1 MMS message is kept." else "$mmsCount MMS messages are kept.")
+                        }
+                        append(" Any stars on deleted messages are removed too.")
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        val ids = selectedIds.toList()
+                        selectedIds = emptySet()
+                        onDeleteMessages(ids)
+                    },
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SelectionTopBar(
+    count: Int,
+    allStarred: Boolean,
+    onClose: () -> Unit,
+    onStar: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        color = scheme.surface,
+        contentColor = scheme.onSurface,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Clear selection",
+                    tint = scheme.onSurface,
+                )
+            }
+            Text(
+                text = "$count selected",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onStar) {
+                Icon(
+                    imageVector = if (allStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = if (allStarred) "Remove from Saved" else "Save messages",
+                    tint = if (allStarred) scheme.tertiary else scheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Delete selected",
+                    tint = scheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionActionBar(
+    singleSelected: Boolean,
+    onDetails: () -> Unit,
+    onForward: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        color = scheme.surface,
+        contentColor = scheme.onSurface,
+    ) {
+        Column {
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.65f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDetails, enabled = singleSelected) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Details")
+                }
+                TextButton(onClick = onForward, enabled = singleSelected) {
+                    Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Forward")
+                }
+                TextButton(onClick = onCopy) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageDetailsDialog(
+    conversation: Conversation,
+    message: Message,
+    onDismiss: () -> Unit,
+) {
+    val smsInfo = remember(message.body) { SmsEncoder.analyze(message.body) }
+    val timestamp = remember(message.timestamp, message.timeLabel) {
+        if (message.timestamp > 0L) {
+            SimpleDateFormat("d MMM yyyy, h:mm:ss a", Locale.getDefault()).format(Date(message.timestamp))
+        } else {
+            message.timeLabel
+        }
+    }
+    val statusText = when (message.status) {
+        DeliveryState.SENDING -> "Sending"
+        DeliveryState.SENT -> if (message.deliveryTracked) "Sent (waiting for delivery report)" else "Sent"
+        DeliveryState.DELIVERED -> {
+            val deliveredAt = message.deliveredAt
+            if (deliveredAt != null && deliveredAt > 0L) {
+                "Delivered at " + SimpleDateFormat("h:mm:ss a", Locale.getDefault()).format(Date(deliveredAt))
+            } else {
+                "Delivered"
+            }
+        }
+        DeliveryState.NOT_DELIVERED -> "Not delivered"
+        DeliveryState.FAILED -> "Not sent"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Message details") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DetailRow("Direction", if (message.isOutgoing) "Sent" else "Received")
+                DetailRow("Contact", "${conversation.name} • ${conversation.address}")
+                DetailRow("SIM", conversation.simLabel)
+                DetailRow("Time", timestamp)
+                DetailRow("Category", message.category.label)
+                DetailRow(
+                    "Encoding (estimated)",
+                    "${smsInfo.encoding.label} • ${smsInfo.length} character units",
+                )
+                DetailRow(
+                    "SMS parts (estimated)",
+                    "${smsInfo.parts} part${if (smsInfo.parts == 1) "" else "s"} (${smsInfo.segmentSize} per part)",
+                )
+                if (message.isMms || message.hasAttachments) {
+                    DetailRow(
+                        "MMS",
+                        if (message.hasAttachments) {
+                            message.attachments.joinToString(", ") { attachment ->
+                                buildString {
+                                    append(attachment.label)
+                                    attachment.sizeBytes?.let { append(" (${it} bytes)") }
+                                }
+                            }
+                        } else {
+                            "No attachments listed"
+                        },
+                    )
+                }
+                DetailRow("Status", statusText)
+                if (!message.statusReason.isNullOrBlank()) {
+                    DetailRow("Status note", message.statusReason)
+                }
+                if (!message.flagReason.isNullOrBlank()) {
+                    DetailRow("Shield reason", message.flagReason)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Column {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun ExportThreadDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (json: Boolean, redactOtp: Boolean) -> Unit,
+) {
+    var json by remember { mutableStateOf(false) }
+    var redactOtp by remember { mutableStateOf(true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Export conversation") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Saves a copy of this thread to a file you choose. Nothing is uploaded.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { json = false }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = !json, onClick = { json = false })
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Plain text (.txt)", style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { json = true }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = json, onClick = { json = true })
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("JSON (.json)", style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Mask OTP codes", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Replaces detected verification codes with [OTP hidden].",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = redactOtp, onCheckedChange = { redactOtp = it })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(json, redactOtp) }) { Text("Choose file") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun QuickRepliesDialog(
+    quickReplies: List<QuickReply>,
+    onPick: (QuickReply) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Quick replies") },
+        text = {
+            if (quickReplies.isEmpty()) {
+                Text(
+                    text = "No quick replies yet. Add your own in Settings under Quick replies.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    quickReplies.forEach { reply ->
+                        Surface(
+                            onClick = { onPick(reply) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            Text(
+                                text = reply.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Tap a reply to add it to the message box. Edit the list in Settings.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 private fun openMmsAttachment(context: android.content.Context, attachment: MessageAttachment) {
@@ -462,6 +963,8 @@ private fun ConversationTopBar(
     onOpenContactCard: () -> Unit,
     reminderCount: Int,
     onOpenReminders: () -> Unit,
+    onOpenExport: () -> Unit = {},
+    onOpenQuickReplies: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
@@ -627,6 +1130,32 @@ private fun ConversationTopBar(
                         onClick = {
                             menuOpen = false
                             onOpenReminders()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Quick replies") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Quickreply,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onOpenQuickReplies()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Export conversation") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onOpenExport()
                         },
                     )
                     if (onToggleHidden != null) {
@@ -990,6 +1519,8 @@ private fun SafetyBanner(
     onTrustSender: () -> Unit,
     onBlockSender: () -> Unit,
     onReportFraud: (() -> Unit)? = null,
+    onShareWithTrustedContact: (() -> Unit)? = null,
+    onExportEvidence: (() -> Unit)? = null,
 ) {
     val dark = LocalTelaDarkTheme.current
     val tone = categoryTone(conversation.category, dark)
@@ -1074,6 +1605,32 @@ private fun SafetyBanner(
                     }
                 }
             }
+            if (onShareWithTrustedContact != null || onExportEvidence != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    onShareWithTrustedContact?.let { action ->
+                        TextButton(onClick = action) {
+                            Text(
+                                text = "Share with trusted contact",
+                                color = tone.content,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                    onExportEvidence?.let { action ->
+                        TextButton(onClick = action) {
+                            Text(
+                                text = "Export evidence",
+                                color = tone.content,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1096,12 +1653,17 @@ private fun DateSeparator(label: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: Message,
     onCopyOtp: (String) -> Unit,
     onRetry: () -> Unit,
     onOpenAttachment: ((MessageAttachment) -> Unit)? = null,
+    isStarred: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val outgoing = message.isOutgoing
@@ -1183,16 +1745,33 @@ private fun MessageBubble(
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isSelectionMode && !outgoing) {
+            SelectionIndicator(selected = isSelected)
+            Spacer(modifier = Modifier.width(8.dp))
+        }
         Column(
             modifier = Modifier.widthIn(max = 312.dp),
             horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start,
         ) {
             Surface(
+                modifier = if (onToggleSelect != null) {
+                    Modifier.combinedClickable(
+                        onClick = { if (isSelectionMode) onToggleSelect() },
+                        onLongClick = onToggleSelect,
+                    )
+                } else {
+                    Modifier
+                },
                 shape = bubbleShape,
                 color = bubbleColor,
                 contentColor = contentColor,
-                border = if (outgoing) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+                border = when {
+                    isSelected -> BorderStroke(2.dp, if (outgoing) scheme.tertiary else scheme.primary)
+                    outgoing -> null
+                    else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f))
+                },
             ) {
                 Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)) {
                     Text(
@@ -1332,12 +1911,25 @@ private fun MessageBubble(
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = message.timeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.72f),
+                    Row(
                         modifier = Modifier.align(Alignment.End),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isStarred) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Saved message",
+                                tint = if (outgoing) contentColor else scheme.tertiary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = message.timeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.72f),
+                        )
+                    }
                 }
             }
             if (outgoing) {
@@ -1346,6 +1938,10 @@ private fun MessageBubble(
                     onRetry = onRetry,
                 )
             }
+        }
+        if (isSelectionMode && outgoing) {
+            Spacer(modifier = Modifier.width(8.dp))
+            SelectionIndicator(selected = isSelected)
         }
     }
 
@@ -1364,6 +1960,20 @@ private fun MessageBubble(
             },
         )
     }
+}
+
+@Composable
+private fun SelectionIndicator(selected: Boolean) {
+    Icon(
+        imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+        contentDescription = if (selected) "Selected" else "Not selected",
+        tint = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier.size(22.dp),
+    )
 }
 
 @Composable
@@ -1660,6 +2270,7 @@ private fun MessageComposer(
     scheduledCount: Int = 0,
     onOpenTemplates: () -> Unit = {},
     onOpenSchedule: () -> Unit = {},
+    onOpenQuickReplies: () -> Unit = {},
 ) {
     val smsInfo = remember(draft) { SmsEncoder.analyze(draft) }
     Surface(
@@ -1681,6 +2292,14 @@ private fun MessageComposer(
                     Icon(Icons.AutoMirrored.Rounded.TextSnippet, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Templates", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(
+                    onClick = onOpenQuickReplies,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Icon(Icons.Rounded.Quickreply, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Quick replies", style = MaterialTheme.typography.labelMedium)
                 }
                 TextButton(
                     onClick = onOpenSchedule,

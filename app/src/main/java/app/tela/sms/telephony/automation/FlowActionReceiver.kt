@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import app.tela.sms.telephony.FlowAutomation
+import app.tela.sms.telephony.LedgerSummaryAutomation
+import app.tela.sms.telephony.ScheduledBackup
 import app.tela.sms.telephony.ShieldDigestAutomation
 
 /**
@@ -47,6 +49,26 @@ class FlowActionReceiver : BroadcastReceiver() {
                     }
                 }.start()
             }
+            ACTION_LEDGER_SUMMARY -> {
+                val pending = goAsync()
+                Thread {
+                    try {
+                        runCatching { LedgerSummaryAutomation.postIfDue(app) }
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
+            }
+            ACTION_SCHEDULED_BACKUP -> {
+                val pending = goAsync()
+                Thread {
+                    try {
+                        runCatching { ScheduledBackup.runIfDue(app) }
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
+            }
         }
     }
 
@@ -54,6 +76,8 @@ class FlowActionReceiver : BroadcastReceiver() {
         const val ACTION_FLOW_TICK = "app.tela.sms.action.FLOW_TICK"
         const val ACTION_FLOW_DIGEST = "app.tela.sms.action.FLOW_DIGEST"
         const val ACTION_SHIELD_DIGEST = "app.tela.sms.action.SHIELD_DIGEST"
+        const val ACTION_LEDGER_SUMMARY = "app.tela.sms.action.LEDGER_SUMMARY"
+        const val ACTION_SCHEDULED_BACKUP = "app.tela.sms.action.SCHEDULED_BACKUP"
         const val EXTRA_SCHEDULED_ID = "scheduled_id"
     }
 }

@@ -30,6 +30,7 @@ object NotificationHelper {
     private const val MMS_NOTIFICATION_ID = 0x7f0f0001
     private const val DIGEST_NOTIFICATION_ID = 0x7f0f0002
     private const val SHIELD_DIGEST_NOTIFICATION_ID = 0x7f0f0003
+    private const val LEDGER_SUMMARY_NOTIFICATION_ID = 0x7f0f0004
     private const val REMINDER_NOTIFICATION_BASE = 0x7f100000
     private const val BRAND_INDIGO = 0xFF292EA6.toInt()
 
@@ -433,6 +434,52 @@ object NotificationHelper {
                 .build()
             NotificationManagerCompat.from(context)
                 .notify(SHIELD_DIGEST_NOTIFICATION_ID, notification)
+        }
+    }
+
+    /**
+     * Count-only monthly Ledger summary. Includes transaction counts for the previous
+     * month — never amounts, merchants or message bodies. Off by default.
+     */
+    @SuppressLint("MissingPermission")
+    fun notifyLedgerSummary(
+        context: Context,
+        monthLabel: String,
+        totalCount: Int,
+        spendCount: Int,
+        incomeCount: Int,
+    ) {
+        runCatching {
+            if (!TelephonyPermissions.canPostNotifications(context)) return
+            ensureChannels(context)
+            val summary = buildString {
+                append("Tela Ledger: $totalCount transaction")
+                append(if (totalCount == 1) "" else "s").append(" in $monthLabel")
+                append(" (").append(spendCount).append(" spend")
+                if (incomeCount > 0) append(", ").append(incomeCount).append(" income")
+                append("). Open Tela to see details. 0 sent to cloud.")
+            }
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                LEDGER_SUMMARY_NOTIFICATION_ID,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_AUTOMATION)
+                .setSmallIcon(R.drawable.ic_stat_tela)
+                .setColor(BRAND_INDIGO)
+                .setContentTitle("Your Tela Ledger summary")
+                .setContentText(summary)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .build()
+            NotificationManagerCompat.from(context)
+                .notify(LEDGER_SUMMARY_NOTIFICATION_ID, notification)
         }
     }
 

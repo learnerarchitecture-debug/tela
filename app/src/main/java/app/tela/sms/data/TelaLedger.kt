@@ -14,6 +14,8 @@ data class LedgerTransaction(
     val body: String,
     val timestamp: Long,
     val messageId: String,
+    /** Telephony thread id of the source SMS, or null for local draft threads. */
+    val threadId: Long? = null,
 )
 
 enum class LedgerDirection { MONEY_IN, MONEY_OUT }
@@ -123,6 +125,7 @@ object TelaLedger {
             body = message.body,
             timestamp = message.timestamp,
             messageId = message.id,
+            threadId = conversation.threadId,
         )
     }
 

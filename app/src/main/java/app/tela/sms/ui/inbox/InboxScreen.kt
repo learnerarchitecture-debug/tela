@@ -1,6 +1,7 @@
 package app.tela.sms.ui.inbox
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,10 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -49,13 +54,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.tela.sms.data.Conversation
+import app.tela.sms.data.InboxDateRange
 import app.tela.sms.data.InboxFilter
+import app.tela.sms.data.InboxSearch
+import app.tela.sms.data.InboxSearchFlag
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.ui.SmsSetupActions
 import app.tela.sms.ui.SmsSetupCard
@@ -75,6 +84,9 @@ fun InboxScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showNewMessage by remember { mutableStateOf(false) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    var showSaved by rememberSaveable { mutableStateOf(false) }
+    var searchFlags by remember { mutableStateOf(emptySet<InboxSearchFlag>()) }
+    var searchDateRange by rememberSaveable { mutableStateOf(InboxDateRange.ANY_TIME) }
     val composeRequest = viewModel.composeRequest
     LaunchedEffect(composeRequest) {
         if (composeRequest != null) showNewMessage = true
@@ -93,11 +105,16 @@ fun InboxScreen(
     val inboxPosition = remember(allConversations.toList()) {
         allConversations.withIndex().associate { it.value.id to it.index }
     }
+    val starredIds = viewModel.starredMessageIds
     val filteredConversations = remember(
         allConversations.toList(),
         selectedFilter,
         searchQuery,
         showArchived,
+        showSaved,
+        searchFlags,
+        searchDateRange,
+        starredIds,
         archivedIds,
         hiddenIds,
         showHidden,
@@ -106,6 +123,7 @@ fun InboxScreen(
             .filter { conversation ->
                 val archived = conversation.threadId?.let { it in archivedIds } ?: false
                 if (archived != showArchived) return@filter false
+                if (showSaved && conversation.messages.none { it.id in starredIds }) return@filter false
                 val hidden = conversation.threadId?.let { it in hiddenIds } ?: false
                 if (hidden && !showHidden) return@filter false
                 val matchesFilter = when (selectedFilter) {
@@ -114,12 +132,10 @@ fun InboxScreen(
                     InboxFilter.MMS -> conversation.hasMms
                     else -> selectedFilter.categories?.contains(conversation.category) == true
                 }
-                val query = searchQuery.trim()
-                val matchesQuery = query.isEmpty() ||
-                    conversation.name.contains(query, ignoreCase = true) ||
-                    conversation.address.contains(query, ignoreCase = true) ||
-                    conversation.messages.any { it.body.contains(query, ignoreCase = true) }
-                matchesFilter && matchesQuery
+                matchesFilter &&
+                    InboxSearch.matchesQuery(conversation, searchQuery) &&
+                    searchFlags.all { flag -> InboxSearch.matchesFlag(conversation, flag) } &&
+                    InboxSearch.inDateRange(conversation, searchDateRange)
             }
             .sortedWith(
                 compareByDescending<Conversation> { it.isPinned }
@@ -200,6 +216,55 @@ fun InboxScreen(
                         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                     ),
                 )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(InboxSearchFlag.entries) { flag ->
+                        val selected = flag in searchFlags
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                searchFlags = if (selected) searchFlags - flag else searchFlags + flag
+                            },
+                            label = { Text(text = flag.label) },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    }
+                    items(InboxDateRange.entries) { range ->
+                        val selected = range == searchDateRange
+                        FilterChip(
+                            selected = selected,
+                            onClick = { searchDateRange = range },
+                            label = { Text(text = range.label) },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                selectedBorderColor = MaterialTheme.colorScheme.secondaryContainer,
+                            ),
+                        )
+                    }
+                }
             }
 
             LazyRow(
@@ -207,12 +272,13 @@ fun InboxScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(InboxFilter.entries) { filter ->
-                    val selected = !showArchived && filter == selectedFilter
+                    val selected = !showArchived && !showSaved && filter == selectedFilter
                     FilterChip(
                         selected = selected,
                         onClick = {
                             selectedFilter = filter
                             showArchived = false
+                            showSaved = false
                         },
                         label = { Text(text = filter.label) },
                         shape = RoundedCornerShape(50),
@@ -260,6 +326,36 @@ fun InboxScreen(
                         ),
                     )
                 }
+                item(key = "saved-filter") {
+                    FilterChip(
+                        selected = showSaved,
+                        onClick = {
+                            showSaved = !showSaved
+                            if (showSaved) selectedFilter = InboxFilter.ALL
+                        },
+                        label = { Text(text = "Saved") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = showSaved,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                }
             }
 
             if (!viewModel.smsReady) {
@@ -284,12 +380,16 @@ fun InboxScreen(
                     hasAnyConversations = allConversations.isNotEmpty(),
                     smsReady = viewModel.smsReady,
                     showArchived = showArchived,
+                    showSaved = showSaved,
                     modifier = Modifier.weight(1f),
                     onClearFilters = {
                         selectedFilter = InboxFilter.ALL
                         searchQuery = ""
                         showSearch = false
                         showArchived = false
+                        showSaved = false
+                        searchFlags = emptySet()
+                        searchDateRange = InboxDateRange.ANY_TIME
                     },
                 )
             } else {
@@ -304,13 +404,81 @@ fun InboxScreen(
                         items = filteredConversations,
                         key = { it.id },
                     ) { conversation ->
-                        ConversationRow(
-                            conversation = conversation,
-                            isSecured = viewModel.isConversationSecured(conversation),
-                            isArchived = viewModel.isConversationArchived(conversation),
-                            contactDndActive = viewModel.isContactDndActive(conversation.address),
-                            onClick = { viewModel.openConversation(conversation.id) },
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                when (value) {
+                                    SwipeToDismissBoxValue.StartToEnd -> viewModel.togglePinConversation(conversation.id)
+                                    SwipeToDismissBoxValue.EndToStart -> viewModel.toggleArchiveConversation(conversation.id)
+                                    SwipeToDismissBoxValue.Settled -> Unit
+                                }
+                                // Snap back: the action is applied, the row is not removed.
+                                false
+                            },
                         )
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            backgroundContent = {
+                                val direction = dismissState.dismissDirection
+                                when (direction) {
+                                    SwipeToDismissBoxValue.StartToEnd -> Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (conversation.isPinned) "Unpin" else "Pin",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    SwipeToDismissBoxValue.EndToStart -> Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f))
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = Alignment.CenterEnd,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = if (viewModel.isConversationArchived(conversation)) "Unarchive" else "Archive",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.Archive,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                    SwipeToDismissBoxValue.Settled -> Unit
+                                }
+                            },
+                        ) {
+                            ConversationRow(
+                                conversation = conversation,
+                                isSecured = viewModel.isConversationSecured(conversation),
+                                isArchived = viewModel.isConversationArchived(conversation),
+                                hasSaved = viewModel.conversationHasSaved(conversation),
+                                contactDndActive = viewModel.isContactDndActive(conversation.address),
+                                onClick = { viewModel.openConversation(conversation.id) },
+                            )
+                        }
                     }
                 }
             }
@@ -354,6 +522,7 @@ private fun ConversationRow(
     conversation: Conversation,
     isSecured: Boolean,
     isArchived: Boolean,
+    hasSaved: Boolean,
     contactDndActive: Boolean,
     onClick: () -> Unit,
 ) {
@@ -391,6 +560,15 @@ private fun ConversationRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (hasSaved) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Has saved messages",
+                            tint = scheme.tertiary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     if (isArchived) {
                         Icon(
                             imageVector = Icons.Rounded.Archive,
@@ -481,6 +659,7 @@ private fun EmptyInbox(
     hasAnyConversations: Boolean,
     smsReady: Boolean,
     showArchived: Boolean,
+    showSaved: Boolean,
     onClearFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -498,6 +677,7 @@ private fun EmptyInbox(
         Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = when {
+                showSaved && hasAnyConversations -> "No saved messages"
                 showArchived -> "No archived conversations"
                 hasAnyConversations -> "No messages match"
                 !smsReady -> "Your real inbox will appear here"
@@ -510,6 +690,8 @@ private fun EmptyInbox(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = when {
+                showSaved && hasAnyConversations -> "Open a conversation, long-press a message and tap the star " +
+                    "to save it here. Nothing is uploaded."
                 showArchived -> "Archive a conversation from its menu to hide it from the main inbox. " +
                     "Archiving never deletes SMS."
                 hasAnyConversations -> "Try a different filter or search term."

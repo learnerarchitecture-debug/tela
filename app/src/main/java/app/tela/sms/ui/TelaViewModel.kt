@@ -14,9 +14,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.tela.sms.BuildConfig
 import app.tela.sms.data.AdaptiveShieldProfile
+import app.tela.sms.data.BillDetector
 import app.tela.sms.data.CleanSlateResult
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.Conversation
+import app.tela.sms.data.DetectedBill
+import app.tela.sms.data.FailedPayment
+import app.tela.sms.data.FraudEvidence
 import app.tela.sms.data.BudgetProgress
 import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.DuplicateSenderDetector
@@ -31,6 +35,8 @@ import app.tela.sms.data.MassScamDetector
 import app.tela.sms.data.Message
 import app.tela.sms.data.RecurringCharge
 import app.tela.sms.data.RecurringDetector
+import app.tela.sms.data.RefundMatch
+import app.tela.sms.data.RefundMatcher
 import app.tela.sms.data.ScamEducation
 import app.tela.sms.data.SmsSignature
 import app.tela.sms.data.UnusualSpend
@@ -41,9 +47,11 @@ import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.TelaLedger
 import app.tela.sms.data.TelaTab
 import app.tela.sms.data.ThemeMode
+import app.tela.sms.data.ThreadExport
 import app.tela.sms.data.dominantCategory
 import app.tela.sms.security.AppLockStore
 import app.tela.sms.security.BackupCodec
+import app.tela.sms.security.BackupSnapshot
 import app.tela.sms.security.ClipboardVault
 import app.tela.sms.security.HiddenThreadStore
 import app.tela.sms.security.PerCategoryLockStore
@@ -55,6 +63,11 @@ import app.tela.sms.telephony.CategoryDeleteResult
 import app.tela.sms.telephony.ContactSimStore
 import app.tela.sms.telephony.DraftStore
 import app.tela.sms.telephony.FlowAutomation
+import app.tela.sms.telephony.LedgerSummaryAutomation
+import app.tela.sms.telephony.QuickReply
+import app.tela.sms.telephony.QuickReplyStore
+import app.tela.sms.telephony.ScheduledBackup
+import app.tela.sms.telephony.StarredMessages
 import app.tela.sms.telephony.SenderReputation
 import app.tela.sms.telephony.SenderReputationStore
 import app.tela.sms.telephony.MessageReminder
@@ -465,6 +478,9 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     FlowAutomation.cleanupExpiredByAge(app, shield)
                     FlowAutomation.postDigestIfDue(app)
                     ShieldDigestAutomation.postIfDue(app)
+                    // v3.0.0-alpha07 catch-ups: monthly Ledger summary and scheduled backups.
+                    LedgerSummaryAutomation.postIfDue(app)
+                    ScheduledBackup.runIfDue(app)
                 }
             }
         }
@@ -828,6 +844,35 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     "Latest backup ($lastBackupLabel) is encrypted."
                 } else {
                     "No encrypted backup saved yet."
+                },
+            ),
+        )
+        val unprotected = unprotectedSensitiveThreadCount()
+        add(
+            SecurityCheck(
+                title = "Screenshot protection",
+                ok = unprotected == 0,
+                detail = if (unprotected == 0) {
+                    "OTP and transaction conversations are protected from screenshots."
+                } else {
+                    "$unprotected sensitive conversation${if (unprotected == 1) "" else "s"} can still be screenshotted while open."
+                },
+                fixLabel = if (unprotected == 0) null else "Protect",
+            ),
+        )
+        val backupInterval = scheduledBackupDays
+        val backupLastRun = runCatching { ScheduledBackup.lastRunEpochMs(getApplication()) }.getOrDefault(0L)
+        val backupFresh = backupInterval > 0 && backupLastRun > 0L &&
+            System.currentTimeMillis() - backupLastRun <= (backupInterval + 2L) * 24L * 60L * 60L * 1000L
+        add(
+            SecurityCheck(
+                title = "Scheduled backups",
+                ok = backupFresh,
+                detail = when {
+                    backupInterval <= 0 -> "Scheduled encrypted backups are off."
+                    backupLastRun <= 0L -> "Scheduled backups are on but have not run yet."
+                    backupFresh -> "Encrypted backup every $backupInterval days; last run ${scheduledBackupLastRunLabel()}."
+                    else -> "Last scheduled backup is older than expected; open Tela to catch up."
                 },
             ),
         )
@@ -1901,61 +1946,29 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         quietEndHour = 7
         val app = getApplication<Application>()
         runCatching { ShieldDigestAutomation.cancelWeekly(app) }
+        runCatching { LedgerSummaryAutomation.cancelMonthly(app) }
+        runCatching { ScheduledBackup.cancel(app) }
         reminders.forEach { reminder ->
             runCatching { ReminderScheduler.cancel(app, reminder.id) }
             runCatching { NotificationHelper.cancelReminder(app, reminder.id) }
         }
         reminders = emptyList()
         pendingOtpToCopy = null
+        scheduledBackupDays = 0
+        ledgerSummaryEnabled = false
+        starredMessageIds = emptySet()
+        quickReplies = emptyList()
         updateJob?.cancel()
         updateState = UpdateState.Idle
         autoUpdateCheckStarted = false
     }
 
     /** Builds the sealed backup envelope (device key or passphrase) for the stored conversations. */
-    private fun buildBackupEnvelope(snapshot: List<Conversation>, passphrase: String?): String {
-        val app = getApplication<Application>()
-        val encryptedBackup = snapshot
-            .filter { it.threadId != null }
-            .map { conversation ->
-                BackupConversation(
-                    name = conversation.name,
-                    address = conversation.address,
-                    simLabel = conversation.simLabel,
-                    messages = conversation.messages.map { message ->
-                        BackupMessage(
-                            body = message.body,
-                            isOutgoing = message.isOutgoing,
-                            timestamp = message.timestamp,
-                            category = message.category.name,
-                            flagReason = message.flagReason,
-                        )
-                    },
-                )
-            }
-        val payload = BackupFormat.encodePayload(encryptedBackup)
-        return if (!passphrase.isNullOrEmpty()) {
-            BackupCodec.sealWithPassphrase(payload, passphrase.toCharArray())
-        } else {
-            BackupCodec.sealWithDeviceKey(app, payload)
-        }
-    }
+    private fun buildBackupEnvelope(snapshot: List<Conversation>, passphrase: String?): String =
+        BackupSnapshot.buildEnvelope(getApplication(), snapshot, passphrase)
 
-    private fun writeBackupSnapshot(snapshot: List<Conversation>, passphrase: String?): File {
-        val app = getApplication<Application>()
-        val dir = BackupCodec.backupsDir(app).apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val file = File(dir, "tela-backup-$stamp.tela")
-        val envelope = buildBackupEnvelope(snapshot, passphrase)
-        try {
-            file.writeText(envelope)
-        } catch (error: Exception) {
-            runCatching { file.delete() }
-            throw error
-        }
-        runCatching { BackupCodec.deleteLegacyPlaintextBackups(app) }
-        return file
-    }
+    private fun writeBackupSnapshot(snapshot: List<Conversation>, passphrase: String?): File =
+        BackupSnapshot.writeSnapshot(getApplication(), snapshot, passphrase)
 
     /**
      * Exports the current conversations as an encrypted `.tela` file to a user-chosen
@@ -2463,6 +2476,398 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 .filter { it.isNotEmpty() },
             receivedAt = latest.timestamp,
         )
+    }
+
+    // ---- Starred messages (Saved) ----
+
+    /** Ids of messages starred from the conversation selection mode. */
+    var starredMessageIds by mutableStateOf(
+        runCatching { StarredMessages.starredIds(application) }.getOrDefault(emptySet()),
+    )
+        private set
+
+    fun isStarred(messageId: String): Boolean = messageId.isNotBlank() && messageId in starredMessageIds
+
+    /** Toggles a message's star; returns the new starred state. */
+    fun toggleStar(messageId: String): Boolean {
+        val app = getApplication<Application>()
+        val nowStarred = runCatching { StarredMessages.toggle(app, messageId) }.getOrDefault(false)
+        starredMessageIds = runCatching { StarredMessages.starredIds(app) }.getOrDefault(starredMessageIds)
+        actionNotice = if (nowStarred) {
+            "Message saved. Find it under Saved in the inbox."
+        } else {
+            "Removed from Saved."
+        }
+        runCatching { TelaWidgetProvider.refreshAsync(app) }
+        return nowStarred
+    }
+
+    fun starredInConversation(conversation: Conversation): Int =
+        conversation.messages.count { it.id in starredMessageIds }
+
+    /** Stars or unstars several messages at once; returns how many changed. */
+    fun setMessagesStarred(ids: Collection<String>, starred: Boolean): Int {
+        val app = getApplication<Application>()
+        val current = runCatching { StarredMessages.starredIds(app) }.getOrDefault(starredMessageIds)
+        var changed = 0
+        ids.distinct().filter { it.isNotBlank() }.forEach { id ->
+            if ((id in current) != starred) {
+                runCatching { StarredMessages.setStarred(app, id, starred) }.onSuccess { changed++ }
+            }
+        }
+        starredMessageIds = runCatching { StarredMessages.starredIds(app) }.getOrDefault(starredMessageIds)
+        if (changed > 0) {
+            actionNotice = if (starred) {
+                "$changed message${if (changed == 1) "" else "s"} saved. Find them under Saved in the inbox."
+            } else {
+                "$changed message${if (changed == 1) "" else "s"} removed from Saved."
+            }
+            runCatching { TelaWidgetProvider.refreshAsync(app) }
+        }
+        return changed
+    }
+
+    fun conversationHasSaved(conversation: Conversation): Boolean =
+        starredInConversation(conversation) > 0
+
+    // ---- Custom quick replies ----
+
+    var quickReplies by mutableStateOf(
+        runCatching { QuickReplyStore.all(application) }.getOrDefault(emptyList()),
+    )
+        private set
+
+    fun addQuickReply(text: String): Boolean {
+        val app = getApplication<Application>()
+        val updated = runCatching { QuickReplyStore.add(app, text) }.getOrNull()
+        if (updated == null) {
+            actionNotice = "Could not save the quick reply."
+            return false
+        }
+        quickReplies = updated
+        actionNotice = "Quick reply saved."
+        return true
+    }
+
+    fun removeQuickReply(id: String) {
+        val app = getApplication<Application>()
+        runCatching { QuickReplyStore.remove(app, id) }
+        quickReplies = runCatching { QuickReplyStore.all(app) }.getOrDefault(quickReplies)
+    }
+
+    // ---- Forward and multi-select delete ----
+
+    /** Puts a received message into the New message composer as a forward. SMS only. */
+    fun forwardMessage(body: String) {
+        if (body.isBlank()) return
+        activeConversationId = null
+        selectedTab = TelaTab.MESSAGES
+        composeRequest = ComposeRequest(body = body)
+    }
+
+    /**
+     * Deletes selected SMS rows through the Telephony provider. Individual MMS
+     * deletion is not implemented, so MMS ids are kept and reported. Returns the
+     * number of SMS rows deleted.
+     */
+    fun deleteMessages(ids: List<String>): Int {
+        val app = getApplication<Application>()
+        if (ids.isEmpty() || !smsReady) return 0
+        val rowIds = ids
+            .mapNotNull { it.removePrefix("sms-").toLongOrNull()?.takeIf { value -> value > 0L } }
+            .distinct()
+        val mmsCount = ids.count { it.startsWith("mms-") }
+        if (rowIds.isEmpty()) {
+            actionNotice = "MMS messages cannot be deleted individually yet."
+            return 0
+        }
+        val deleted = runCatching { TelephonyRepository.deleteMessages(app, rowIds) }.getOrDefault(0)
+        if (deleted > 0) {
+            val deletedIds = rowIds.map { "sms-$it" }.toSet()
+            runCatching { StarredMessages.removeIds(app, deletedIds) }
+            starredMessageIds = starredMessageIds - deletedIds
+        }
+        refreshInbox()
+        actionNotice = buildString {
+            append(if (deleted > 0) "$deleted message${if (deleted == 1) "" else "s"} deleted." else "No messages were deleted.")
+            if (mmsCount > 0) append(" MMS messages were kept (individual MMS delete is not implemented yet).")
+        }
+        runCatching { TelaWidgetProvider.refreshAsync(app) }
+        return deleted
+    }
+
+    // ---- Thread export and fraud evidence (user-initiated SAF) ----
+
+    private fun shieldReasonsFor(conversation: Conversation): List<String> =
+        listOfNotNull(conversation.categoryReason)
+            .flatMap { it.split('•').map(String::trim) }
+            .filter { it.isNotEmpty() }
+
+    fun exportThreadFileName(conversationId: String, json: Boolean): String {
+        val conversation = conversations.firstOrNull { it.id == conversationId }
+            ?: return if (json) "tela-thread.json" else "tela-thread.txt"
+        return ThreadExport.suggestedFileName(conversation, if (json) "json" else "txt")
+    }
+
+    /** Writes one conversation to a user-chosen file as plain text or JSON. */
+    fun exportThread(
+        uri: android.net.Uri,
+        conversationId: String,
+        json: Boolean,
+        redactOtp: Boolean,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val app = getApplication<Application>()
+        val conversation = conversations.firstOrNull { it.id == conversationId }
+        if (conversation == null) {
+            onResult(false, "Could not find that conversation.")
+            return
+        }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = if (json) {
+                        ThreadExport.formatJson(conversation, redactOtp)
+                    } else {
+                        ThreadExport.formatText(conversation, redactOtp)
+                    }
+                    app.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(content.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Could not open the destination file.")
+                }
+            }
+            outcome.onSuccess { onResult(true, "Conversation exported.") }
+                .onFailure { onResult(false, it.message ?: "Could not export the conversation.") }
+        }
+    }
+
+    fun fraudEvidenceFileName(conversationId: String): String {
+        val conversation = conversations.firstOrNull { it.id == conversationId }
+            ?: return "tela-evidence.txt"
+        return FraudEvidence.suggestedFileName(conversation)
+    }
+
+    /** Redacted evidence text for the share sheet (trusted contacts, 1930, portals). */
+    fun fraudEvidenceText(conversationId: String): String? {
+        val conversation = conversations.firstOrNull { it.id == conversationId } ?: return null
+        return runCatching {
+            FraudEvidence.build(conversation, shieldReasonsFor(conversation))
+        }.getOrNull()
+    }
+
+    /** Writes the redacted evidence summary to a user-chosen file. */
+    fun exportFraudEvidence(
+        uri: android.net.Uri,
+        conversationId: String,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        val app = getApplication<Application>()
+        val conversation = conversations.firstOrNull { it.id == conversationId }
+        if (conversation == null) {
+            onResult(false, "Could not find that conversation.")
+            return
+        }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = FraudEvidence.build(conversation, shieldReasonsFor(conversation))
+                    app.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(content.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Could not open the destination file.")
+                }
+            }
+            outcome.onSuccess { onResult(true, "Evidence summary exported. Review it before sharing.") }
+                .onFailure { onResult(false, it.message ?: "Could not export the evidence.") }
+        }
+    }
+
+    // ---- Ledger: bills, refunds and failed payments ----
+
+    fun detectedBills(): List<DetectedBill> =
+        runCatching { BillDetector.detect(ledgerTransactions()) }.getOrDefault(emptyList())
+
+    /**
+     * Sets a reminder for a detected bill, usually at the parsed due date. A bill
+     * without a stored thread id still works: the notification opens Tela itself.
+     */
+    fun remindBill(bill: DetectedBill, remindAtEpochMs: Long): Boolean {
+        val app = getApplication<Application>()
+        if (remindAtEpochMs <= System.currentTimeMillis()) {
+            actionNotice = "Pick a future time for the reminder."
+            return false
+        }
+        val existing = runCatching { MessageReminderStore.all(app) }.getOrDefault(reminders)
+        if (existing.size >= MessageReminderStore.MAX_REMINDERS) {
+            actionNotice = "Reminder limit reached (${MessageReminderStore.MAX_REMINDERS}). Remove one first."
+            return false
+        }
+        val amountLabel = runCatching {
+            String.format(Locale.getDefault(), "%.2f", bill.amount).trimEnd('0').trimEnd('.')
+        }.getOrDefault("")
+        val reminder = MessageReminder(
+            id = UUID.randomUUID().toString(),
+            threadId = bill.threadId ?: 0L,
+            label = buildString {
+                append("Bill: ").append(bill.merchant)
+                if (amountLabel.isNotEmpty()) append(" (Rs.$amountLabel)")
+            }.take(120),
+            remindAtEpochMs = remindAtEpochMs,
+        )
+        val saved = runCatching {
+            MessageReminderStore.add(app, reminder)
+            ReminderScheduler.schedule(app, reminder)
+        }.isSuccess
+        if (!saved) {
+            actionNotice = "Could not save the reminder."
+            return false
+        }
+        refreshReminders()
+        actionNotice = "Bill reminder set for ${ReminderScheduler.formatTime(remindAtEpochMs)}."
+        runCatching { TelaWidgetProvider.refreshAsync(app) }
+        return true
+    }
+
+    fun refundMatches(): List<RefundMatch> =
+        runCatching { RefundMatcher.matchRefunds(ledgerTransactions()) }.getOrDefault(emptyList())
+
+    fun failedPayments(): List<FailedPayment> =
+        runCatching { RefundMatcher.detectFailedPayments(conversations.toList()) }.getOrDefault(emptyList())
+
+    // ---- Scheduled encrypted backups ----
+
+    /** Configured scheduled-backup interval in days; 0 = off. */
+    var scheduledBackupDays by mutableStateOf(
+        runCatching { ScheduledBackup.intervalDays(application) }.getOrDefault(0),
+    )
+        private set
+
+    fun updateScheduledBackupDays(days: Int) {
+        val app = getApplication<Application>()
+        val valid = when (days) {
+            0, ScheduledBackup.INTERVAL_7_DAYS, ScheduledBackup.INTERVAL_14_DAYS,
+            ScheduledBackup.INTERVAL_30_DAYS,
+            -> days
+            else -> 0
+        }
+        if (scheduledBackupDays == valid) return
+        scheduledBackupDays = valid
+        writePrefs { putInt(TelaPrefs.KEY_SCHEDULED_BACKUP_DAYS, valid) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (valid > 0) {
+                    ScheduledBackup.scheduleNext(app)
+                    ScheduledBackup.runIfDue(app)
+                } else {
+                    ScheduledBackup.cancel(app)
+                }
+            }
+        }
+        actionNotice = if (valid > 0) {
+            "Scheduled backups on: an encrypted backup every $valid days, keeping the newest ${ScheduledBackup.KEEP_COUNT}."
+        } else {
+            "Scheduled backups off."
+        }
+    }
+
+    fun scheduledBackupLastRunLabel(): String? {
+        val last = runCatching { ScheduledBackup.lastRunEpochMs(getApplication()) }.getOrDefault(0L)
+        if (last <= 0L) return null
+        return SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(last))
+    }
+
+    fun backupFileCount(): Int =
+        runCatching { ScheduledBackup.listBackupFiles(getApplication()).size }.getOrDefault(0)
+
+    /** Writes one encrypted backup now (user-initiated), then trims old ones. */
+    fun runBackupNow(onResult: (Boolean, String) -> Unit) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val created = ScheduledBackup.createBackupNow(app)
+            if (created != null) {
+                runCatching {
+                    prefs.edit()
+                        .putLong(TelaPrefs.KEY_SCHEDULED_BACKUP_LAST_MS, created.lastModified())
+                        .apply()
+                }
+                onResult(true, "Encrypted backup saved (${created.name}).")
+            } else {
+                onResult(false, "Could not create a backup yet. Send or receive a message first.")
+            }
+        }
+    }
+
+    // ---- Monthly Ledger summary (count-only, opt-in) ----
+
+    var ledgerSummaryEnabled by mutableStateOf(
+        runCatching { LedgerSummaryAutomation.isEnabled(application) }.getOrDefault(false),
+    )
+        private set
+
+    fun updateLedgerSummaryEnabled(enabled: Boolean) {
+        if (ledgerSummaryEnabled == enabled) return
+        ledgerSummaryEnabled = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_LEDGER_SUMMARY_ENABLED, enabled) }
+        val app = getApplication<Application>()
+        actionNotice = if (enabled) {
+            "Monthly Ledger summary on: counts only, at most once a month."
+        } else {
+            "Monthly Ledger summary off."
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (enabled) {
+                    LedgerSummaryAutomation.scheduleMonthly(app)
+                    LedgerSummaryAutomation.postIfDue(app)
+                } else {
+                    LedgerSummaryAutomation.cancelMonthly(app)
+                }
+            }
+        }
+    }
+
+    // ---- Screenshot protection presets ----
+
+    fun securedThreadIdSet(): Set<Long> = securedThreadIds
+
+    /**
+     * Applies or clears screenshot protection for threads in [categories], or every
+     * thread when [categories] is null. Returns the number of threads changed.
+     */
+    fun applyScreenshotProtection(categories: Set<TelaCategory>?, secure: Boolean): Int {
+        val app = getApplication<Application>()
+        val secured = securedThreadIds.toMutableSet()
+        var changed = 0
+        conversations.forEach { conversation ->
+            val threadId = conversation.threadId ?: return@forEach
+            if (categories != null && conversation.category !in categories) return@forEach
+            val wasSecured = threadId in secured
+            if (wasSecured != secure) {
+                if (runCatching { ThreadPrefs.setSecured(app, threadId, secure) }.isSuccess) {
+                    if (secure) secured.add(threadId) else secured.remove(threadId)
+                    changed++
+                }
+            }
+        }
+        securedThreadIds = runCatching { ThreadPrefs.securedThreadIds(app) }.getOrDefault(secured)
+        actionNotice = if (changed == 0) {
+            if (secure) "Screenshot protection is already on for those conversations."
+            else "No changes were needed."
+        } else {
+            val noun = if (secure) "protected from screenshots" else "screenshot protection cleared"
+            "$changed conversation${if (changed == 1) "" else "s"} $noun."
+        }
+        return changed
+    }
+
+    /** OTP and transaction threads that are not yet screenshot-protected. */
+    fun unprotectedSensitiveThreadCount(): Int {
+        val secured = securedThreadIdSet()
+        return conversations.count { conversation ->
+            val threadId = conversation.threadId
+            threadId != null && threadId > 0L &&
+                conversation.category in setOf(TelaCategory.OTP, TelaCategory.TRANSACTIONS) &&
+                threadId !in secured
+        }
     }
 
     // ---- Signed update channel ----

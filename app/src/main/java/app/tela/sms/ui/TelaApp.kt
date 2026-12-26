@@ -247,6 +247,20 @@ private fun TelaMain(viewModel: TelaViewModel) {
                         )
                     },
                     onDeleteReminder = { id -> viewModel.deleteReminder(id) },
+                    starredMessageIds = viewModel.starredMessageIds,
+                    onSetMessagesStarred = { ids, starred -> viewModel.setMessagesStarred(ids, starred) },
+                    onForwardMessage = { body -> viewModel.forwardMessage(body) },
+                    onDeleteMessages = { ids -> viewModel.deleteMessages(ids) },
+                    quickReplies = viewModel.quickReplies,
+                    exportThreadFileName = { json -> viewModel.exportThreadFileName(conversation.id, json) },
+                    onExportThread = { uri, json, redactOtp, onResult ->
+                        viewModel.exportThread(uri, conversation.id, json, redactOtp, onResult)
+                    },
+                    fraudEvidenceFileName = { viewModel.fraudEvidenceFileName(conversation.id) },
+                    fraudEvidenceText = { viewModel.fraudEvidenceText(conversation.id) },
+                    onExportFraudEvidence = { uri, onResult ->
+                        viewModel.exportFraudEvidence(uri, conversation.id, onResult)
+                    },
                 )
             }
         } else {

@@ -13,6 +13,86 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.0.0-alpha07] - 2026-12-26
+
+One combined "everyday power" release covering four bundles: Inbox Mastery, a
+Shield evidence pack, Ledger bills and subscriptions, and Vault health. Real
+on-device SMS is unchanged. Everything new runs on the phone; 0 sent to cloud.
+
+### Added
+
+- **Saved messages and inbox polish.** Long-press any message in a conversation
+  to enter multi-select, then star, view details, forward (as a new SMS), copy
+  or delete selected messages. Starred messages are stored as encrypted ids on
+  this phone and surface under the inbox's new Saved chip with a star badge on
+  their conversation. Multi-select delete removes SMS rows through Android's
+  provider; MMS messages cannot be deleted individually yet and are kept.
+- **Message details.** A multi-select Details action shows SIM, full timestamp,
+  estimated encoding (GSM-7 or Unicode) and SMS parts, category, delivery status
+  and reason, MMS attachment info and Shield reason.
+- **Inbox search refinement and swipe actions.** Search adds Has link, Has OTP,
+  Has money and Any time / Today / Last 7 days / Last 30 days chips. Swipe a
+  conversation right to pin/unpin it or left to archive/unarchive it; the row
+  snaps back and nothing is deleted.
+- **Thread export and custom quick replies.** Conversation menu -> Export
+  conversation saves plain text or JSON through Android's file picker with a
+  Mask OTP codes option (on by default). Quick replies are user-editable
+  encrypted phrases (up to 20, 240 characters each) added in Settings, listed
+  from the conversation menu and composer and inserted with one tap.
+- **Shield evidence pack.** On flagged conversations the safety banner adds
+  Share with trusted contact (opens Android's share sheet with a redacted
+  summary) and Export evidence (saves a redacted plain-text summary via the file
+  picker). OTP codes are replaced with [OTP hidden] and long digit runs keep
+  only their last four digits; rupee amounts survive for the report. Tela never
+  sends or files anything itself; official channels remain 1930,
+  cybercrime.gov.in and 1909.
+- **Bills, dues and refund matches.** Ledger surfaces bill, EMI, rent and
+  recharge style debits with a due day parsed from the SMS, plus a Remind
+  action that sets a local reminder for the parsed due date or tomorrow 9:00 am
+  when no future date is known. A second card lists heuristic refund-to-debit
+  matches and failed or declined payment messages.
+- **Ledger search, filters and optional monthly summary.** The transaction list
+  gains text search over merchant and sender, direction chips (All, Money in,
+  Money out) and category chips. An off-by-default Monthly summary switch posts
+  at most one count-only notification a month (how many spends and credits were
+  seen; no amounts, merchants or message text) after an inexact alarm or the
+  next app open.
+- **Screenshot protection presets.** Settings adds one-tap OTP, Transactions,
+  Spam & fraud and All chats protection (plus Turn off all) using Android's
+  secure-window flag, with a count of protected conversations; each chat can
+  still be toggled from its menu.
+- **Scheduled encrypted backups.** Optional every 7, 14 or 30 days (off by
+  default), Tela seals a device-key encrypted backup into the app's backups
+  folder, keeps the newest 3 and trims older copies. A Back up now button and
+  last-run label are included; alarms are inexact and missed runs catch up the
+  next time Tela opens.
+- **Security health 2.0.** The dashboard adds Screenshot protection and
+  Scheduled backups checks alongside the existing items, with a one-tap Protect
+  fix for sensitive conversations.
+
+### Changed
+
+- Backup snapshot building moved into a shared helper used by manual export,
+  Clean Slate's safety backup and scheduled backups.
+- `OtpExtractor` gained an amount-aware variant so fraud evidence never masks
+  rupee figures as OTPs.
+- `versionCode` 17 -> 18, `versionName` `3.0.0-alpha06` -> `3.0.0-alpha07`.
+
+### Honest limits (unchanged)
+
+- MMS send, WAP push retrieval, an on-device ML model, voice transcription,
+  translation and Wear OS remain not implemented and planned. Individual MMS
+  delete is not implemented.
+- Delivery status is carrier-dependent; Tela never fakes "Read" receipts.
+- Bill due dates, refund matches and failed-payment detection are local text
+  heuristics and can miss or misread bank wording; Tela never pays, contacts a
+  bank or files a dispute.
+- Reminder, summary and backup alarms are inexact and may be delayed by Doze or
+  a reboot; Tela catches up when opened.
+- Screenshot protection relies on Android's secure-window flag and cannot stop
+  a rooted or compromised device, and scheduled backups stay in app storage on
+  this phone.
+
 ## [3.0.0-alpha06] - 2026-12-25
 
 Shield smarts and everyday quick-wins release: Shield sensitivity, a count-only

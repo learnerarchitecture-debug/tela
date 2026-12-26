@@ -17,18 +17,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,12 +49,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.tela.sms.data.DetectedBill
+import app.tela.sms.data.FailedPayment
 import app.tela.sms.data.LedgerCategory
 import app.tela.sms.data.LedgerDirection
+import app.tela.sms.data.LedgerFilterQuery
+import app.tela.sms.data.LedgerFilters
 import app.tela.sms.data.LedgerTransaction
+import app.tela.sms.data.RefundMatch
 import app.tela.sms.ui.TelaViewModel
+import app.tela.sms.telephony.TelephonyFormatting
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -56,6 +75,14 @@ fun LedgerScreen(viewModel: TelaViewModel) {
     val transactions = viewModel.ledgerTransactions()
     val summary = viewModel.ledgerSummary()
     var showBudgetEditor by remember { mutableStateOf(false) }
+    var filterQuery by remember { mutableStateOf(LedgerFilterQuery()) }
+    val filteredTransactions = remember(transactions, filterQuery) {
+        LedgerFilters.apply(transactions, filterQuery)
+    }
+    val bills = remember(transactions) { viewModel.detectedBills() }
+    val refunds = remember(transactions) { viewModel.refundMatches() }
+    val conversationList = viewModel.conversations.toList()
+    val failedPayments = remember(conversationList) { viewModel.failedPayments() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -119,6 +146,28 @@ fun LedgerScreen(viewModel: TelaViewModel) {
             }
         }
 
+        if (bills.isNotEmpty()) {
+            item(key = "bills") {
+                LedgerBillsCard(
+                    bills = bills,
+                    onRemind = { bill -> viewModel.remindBill(bill, billRemindAt(bill)) },
+                )
+            }
+        }
+
+        if (refunds.isNotEmpty() || failedPayments.isNotEmpty()) {
+            item(key = "refunds") {
+                LedgerRefundCard(refunds = refunds, failed = failedPayments)
+            }
+        }
+
+        item(key = "monthly-summary") {
+            LedgerMonthlySummaryCard(
+                enabled = viewModel.ledgerSummaryEnabled,
+                onToggle = { viewModel.updateLedgerSummaryEnabled(it) },
+            )
+        }
+
         val unusual = viewModel.unusualSpends()
         if (unusual.isNotEmpty()) {
             item(key = "unusual") {
@@ -136,6 +185,17 @@ fun LedgerScreen(viewModel: TelaViewModel) {
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground,
             )
+        }
+
+        if (transactions.isNotEmpty()) {
+            item(key = "filters") {
+                LedgerFilterBar(
+                    query = filterQuery,
+                    shownCount = filteredTransactions.size,
+                    totalCount = transactions.size,
+                    onChange = { filterQuery = it },
+                )
+            }
         }
 
         if (transactions.isEmpty()) {
@@ -156,8 +216,24 @@ fun LedgerScreen(viewModel: TelaViewModel) {
                     )
                 }
             }
+        } else if (filteredTransactions.isEmpty()) {
+            item(key = "empty-filtered") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                ) {
+                    Text(
+                        text = "No transactions match these filters. Clear them to see all parsed messages.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
         } else {
-            items(transactions.take(120)) { transaction ->
+            items(filteredTransactions.take(120)) { transaction ->
                 LedgerTransactionRow(transaction = transaction)
             }
         }
@@ -570,6 +646,326 @@ private fun LedgerExportRow(viewModel: TelaViewModel) {
             }
         }
     }
+}
+
+@Composable
+private fun LedgerBillsCard(
+    bills: List<DetectedBill>,
+    onRemind: (DetectedBill) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val now = remember(bills) { System.currentTimeMillis() }
+    val dayFormat = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Bills & dues",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Bills, EMIs, rent and recharges spotted in your SMS. Tela only reminds you; it never pays.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            bills.take(6).forEach { bill ->
+                val due = bill.nextDueEpochMs
+                val dueSoon = due != null && due > now
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${bill.merchant} • ${formatMoney(bill.amount)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val dueText = when {
+                            due != null && due > now ->
+                                "Next due ${dayFormat.format(Date(due))} (day ${bill.dueDayOfMonth})"
+                            bill.dueDayOfMonth != null ->
+                                "Due day ${bill.dueDayOfMonth} has passed this month"
+                            else -> "No due day in the SMS"
+                        }
+                        Text(
+                            text = "$dueText • ${bill.category.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { onRemind(bill) }) {
+                        Text(if (dueSoon) "Remind ${dayFormat.format(Date(due!!))}" else "Remind tomorrow")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Reminders are local notifications. Date alarms are inexact and may be delayed by Doze; " +
+                    "Tela catches up when you open it.",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LedgerRefundCard(
+    refunds: List<RefundMatch>,
+    failed: List<FailedPayment>,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Refunds & failed payments",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Rough matches from SMS wording; check with your bank. Tela never contacts a bank or files a dispute.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            if (refunds.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Refund matched", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                refunds.take(5).forEach { match ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "${formatMoney(match.refund.amount)} back • ${match.refund.title}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Matches debit of ${formatMoney(match.original.amount)} on " +
+                                TelephonyFormatting.formatMessageTime(match.original.timestamp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (failed.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Failed or declined payments", style = MaterialTheme.typography.labelLarge, color = scheme.error)
+                failed.take(5).forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = item.amount?.let { "${formatMoney(it)} • failed or declined" }
+                                ?: "Failed or declined payment",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = "From ${item.sender.ifBlank { "unknown sender" }} • " +
+                                TelephonyFormatting.formatMessageTime(item.timestamp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = item.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerMonthlySummaryCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Monthly summary",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
+                )
+                Text(
+                    text = "One private count-only notification a month: how many spends and credits Tela saw. " +
+                        "No amounts, merchants or message text. Off by default; timing is inexact.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(checked = enabled, onCheckedChange = onToggle)
+        }
+    }
+}
+
+@Composable
+private fun LedgerFilterBar(
+    query: LedgerFilterQuery,
+    shownCount: Int,
+    totalCount: Int,
+    onChange: (LedgerFilterQuery) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = query.text,
+            onValueChange = { onChange(query.copy(text = it)) },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Search merchant or sender") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.text.isNotEmpty()) {
+                    IconButton(onClick = { onChange(query.copy(text = "")) }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "direction-all") {
+                LedgerFilterChip(
+                    label = "All",
+                    selected = query.direction == null,
+                    onClick = { onChange(query.copy(direction = null)) },
+                )
+            }
+            items(LedgerDirection.entries) { direction ->
+                val selected = query.direction == direction
+                LedgerFilterChip(
+                    label = if (direction == LedgerDirection.MONEY_IN) "Money in" else "Money out",
+                    selected = selected,
+                    onClick = { onChange(query.copy(direction = if (selected) null else direction)) },
+                )
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(LedgerCategory.entries) { category ->
+                val selected = category in query.categories
+                LedgerFilterChip(
+                    label = category.label,
+                    selected = selected,
+                    onClick = {
+                        onChange(
+                            query.copy(
+                                categories = if (selected) {
+                                    query.categories - category
+                                } else {
+                                    query.categories + category
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        if (query.isActive) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Showing $shownCount of $totalCount transactions",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onChange(LedgerFilterQuery()) }) { Text("Clear filters") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        shape = RoundedCornerShape(50),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MaterialTheme.colorScheme.primary,
+        ),
+    )
+}
+
+/** When "Remind" fires for a detected bill: the parsed due date, or tomorrow 9:00 am. */
+private fun billRemindAt(bill: DetectedBill, nowMs: Long = System.currentTimeMillis()): Long {
+    val due = bill.nextDueEpochMs
+    return if (due != null && due > nowMs) due else tomorrowMorningEpochMs(nowMs)
+}
+
+private fun tomorrowMorningEpochMs(nowMs: Long = System.currentTimeMillis()): Long {
+    val calendar = Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        add(Calendar.DAY_OF_YEAR, 1)
+        set(Calendar.HOUR_OF_DAY, 9)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return calendar.timeInMillis
 }
 
 @Composable

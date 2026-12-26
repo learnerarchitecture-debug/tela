@@ -47,4 +47,13 @@ object TelaPrefs {
 
     /** Set by the Quick Settings tile, consumed on the next app resume or launch. */
     const val KEY_EMERGENCY_LOCK_PENDING = "emergency_lock_pending"
+
+    // v3.0.0-alpha07 bundle
+    /** Optional monthly count-only Ledger summary (off by default). */
+    const val KEY_LEDGER_SUMMARY_ENABLED = "ledger_summary_enabled"
+    const val KEY_LEDGER_SUMMARY_LAST_MONTH = "ledger_summary_last_month"
+
+    /** Scheduled encrypted backup interval in days; 0 = off. */
+    const val KEY_SCHEDULED_BACKUP_DAYS = "scheduled_backup_days"
+    const val KEY_SCHEDULED_BACKUP_LAST_MS = "scheduled_backup_last_ms"
 }
