@@ -62,12 +62,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-private val AUTO_CLEAN_CATEGORIES = listOf(
-    TelaCategory.OTP,
-    TelaCategory.TRANSACTIONS,
-    TelaCategory.PROMOTIONS,
-    TelaCategory.SPAM,
-)
+private val AUTO_CLEAN_CATEGORIES = TelaCategory.entries.toList()
 
 @Composable
 internal fun AutomationSection(viewModel: TelaViewModel) {
@@ -281,7 +276,7 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
                         color = scheme.onSurface,
                     )
                     Text(
-                        text = "Delete older incoming SMS in the categories you choose. Personal is never touched.",
+                        text = "Delete older incoming SMS in any category you choose. Off by default; Personal is only touched when you turn it on.",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -308,8 +303,8 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
             }
             Spacer(modifier = Modifier.height(8.dp))
             CardNote(
-                "Auto-clean needs Shield labels for Transactions, Promotions and Spam; turning Shield off " +
-                    "pauses those deletions. Cleanups run when you open Tela and are best-effort.",
+                "Auto-clean needs Shield labels for non-OTP categories; turning Shield off pauses those " +
+                    "deletions. Cleanups run when you open Tela and are best-effort.",
             )
 
             SettingDivider()

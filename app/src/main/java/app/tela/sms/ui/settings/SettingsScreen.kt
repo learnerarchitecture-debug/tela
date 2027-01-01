@@ -359,6 +359,43 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "trash") {
+                Column {
+                    SettingsSectionTitle("Trash")
+                    SettingsCard {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.openTrash() }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteForever,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = viewModel.trashEntries.size.let {
+                                        if (it == 0) "Trash is empty" else "Trash ($it)"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Deleted messages wait here before permanent removal. Restore them, or delete forever to remove the real SMS/MMS rows.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "clean-slate") {
                 CleanSlateCard(
                     conversationCount = conversationCount,
@@ -1555,8 +1592,8 @@ private fun CleanSlateCard(
 
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Permanently deletes every SMS and MMS from Android's Telephony store, or resets the whole app. " +
-                    "Clean Slate keeps no recycle bin and no hidden copy. You can save an AES-256-GCM encrypted backup first.",
+                text = "Clean Slate permanently deletes every SMS and MMS from Android's Telephony store, or resets the whole app. " +
+                    "It skips the Trash above and cannot be undone. You can save an AES-256-GCM encrypted backup first.",
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 18.sp,
             )

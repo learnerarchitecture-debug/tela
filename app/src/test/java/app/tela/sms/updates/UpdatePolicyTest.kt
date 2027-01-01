@@ -154,10 +154,16 @@ class UpdatePolicyTest {
         assertNull(WhatsNew.forVersion("9.9.9"))
         assertEquals("3.1.0-alpha01", WhatsNew.baseVersion("3.1.0-alpha01-debug"))
         assertTrue(WhatsNew.bundledVersions.contains("3.1.0-alpha01"))
-        notes!!.forEach { character ->
-            assertTrue("Non-ASCII character in bundled notes: $character", character.code in 32..126 || character == '\n')
+        assertTrue(WhatsNew.bundledVersions.contains("3.1.0-alpha02"))
+        assertEquals(WhatsNew.forVersion("3.1.0-alpha02"), WhatsNew.forVersion("3.1.0-alpha02-debug"))
+        WhatsNew.bundledVersions.forEach { version ->
+            val bundled = WhatsNew.forVersion(version)
+            assertTrue("Missing bundled notes for $version", !bundled.isNullOrBlank())
+            bundled!!.forEach { character ->
+                assertTrue("Non-ASCII character in bundled notes for $version: $character", character.code in 32..126 || character == '\n')
+            }
+            assertFalse(bundled.contains("GitHub", ignoreCase = true))
+            assertFalse(bundled.contains("github.com", ignoreCase = true))
         }
-        assertFalse(notes.contains("GitHub", ignoreCase = true))
-        assertFalse(notes.contains("github.com", ignoreCase = true))
     }
 }

@@ -23,6 +23,7 @@ import app.tela.sms.data.FailedPayment
 import app.tela.sms.data.FraudEvidence
 import app.tela.sms.data.BudgetProgress
 import app.tela.sms.data.DeliveryState
+import app.tela.sms.data.DuplicateMessages
 import app.tela.sms.data.DuplicateSenderDetector
 import app.tela.sms.data.FraudReportBuilder
 import app.tela.sms.data.LedgerBudget
@@ -60,6 +61,7 @@ import app.tela.sms.security.BackupFormat
 import app.tela.sms.security.BackupMessage
 import app.tela.sms.security.SecureStore
 import app.tela.sms.telephony.CategoryDeleteResult
+import app.tela.sms.telephony.CategoryTagStore
 import app.tela.sms.telephony.ContactSimStore
 import app.tela.sms.telephony.DraftStore
 import app.tela.sms.telephony.FlowAutomation
@@ -88,6 +90,8 @@ import app.tela.sms.telephony.TelephonyPermissions
 import app.tela.sms.telephony.TelephonyRepository
 import app.tela.sms.telephony.QuietHours
 import app.tela.sms.telephony.ThreadPrefs
+import app.tela.sms.telephony.TrashEntry
+import app.tela.sms.telephony.TrashStore
 import app.tela.sms.telephony.automation.AutomationJson
 import app.tela.sms.telephony.automation.AutomationRule
 import app.tela.sms.telephony.automation.CategoryDndStore
@@ -299,6 +303,30 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var whatsNewVersion by mutableStateOf<String?>(null)
         private set
     var whatsNewNotes by mutableStateOf<String?>(null)
+        private set
+
+    // ---- Local Trash and category tags (v3.1 selection & safe delete) ----
+
+    /** Messages hidden from the inbox and held in Tela's local Trash. */
+    var trashEntries by mutableStateOf(
+        runCatching { TrashStore.all(application) }.getOrDefault(emptyList()),
+    )
+        private set
+
+    /** True while the last "move to Trash" batch can still be undone from the snackbar. */
+    var canUndoTrash by mutableStateOf(false)
+        private set
+
+    /** Full-screen Trash review screen. */
+    var showTrashScreen by mutableStateOf(false)
+        private set
+
+    private var lastTrashBatchIds: List<String> = emptyList()
+
+    /** User-chosen category tags per normalized sender, stored encrypted. */
+    var categoryTags by mutableStateOf(
+        runCatching { CategoryTagStore.all(application) }.getOrDefault(emptyMap()),
+    )
         private set
 
     // ---- Security & Tela Flow state ----
@@ -1502,15 +1530,31 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyLoadedConversations(loaded: List<Conversation>) {
-        val loadedKeys = loaded.map { SenderOverrides.normalizeKey(it.address) }.toSet()
+        // Local Trash hides provider rows without deleting them, and user tags
+        // override Shield's automatic category until cleared.
+        val trashedIds = trashEntries.mapTo(HashSet()) { it.messageId }
+        val visibleLoaded = loaded.mapNotNull { conversation ->
+            val visible = if (trashedIds.isEmpty()) {
+                conversation
+            } else {
+                val messages = conversation.messages.filter { it.id !in trashedIds }
+                if (messages.isEmpty() && conversation.threadId != null) return@mapNotNull null
+                conversation.copy(
+                    messages = messages,
+                    unreadCount = messages.count { !it.isOutgoing && it.isUnread },
+                )
+            }
+            CategoryTagStore.applyTag(visible, categoryTags)
+        }
+        val loadedKeys = visibleLoaded.map { SenderOverrides.normalizeKey(it.address) }.toSet()
         val drafts = conversations.filter { conversation ->
             conversation.threadId == null &&
                 SenderOverrides.normalizeKey(conversation.address) !in loadedKeys
         }.distinctBy { SenderOverrides.normalizeKey(it.address) }
         // LazyColumn uses conversation.id as its key: duplicate ids would crash
         // composition, so merge through a map and keep the first occurrence.
-        val mergedById = LinkedHashMap<String, Conversation>(drafts.size + loaded.size)
-        for (conversation in drafts + loaded) {
+        val mergedById = LinkedHashMap<String, Conversation>(drafts.size + visibleLoaded.size)
+        for (conversation in drafts + visibleLoaded) {
             mergedById.putIfAbsent(conversation.id, conversation)
         }
         val merged = mergedById.values.toList()
@@ -1997,19 +2041,28 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             if (outcome.backupSaved) lastBackupLabel = outcome.backupFileName
             if (outcome.success) {
                 NotificationHelper.cancelAll(app)
+                // Clean Slate deletes provider rows directly; any Trash entries would
+                // point at rows that no longer exist, so clear the local layer too.
+                trashEntries = emptyList()
+                lastTrashBatchIds = emptyList()
+                canUndoTrash = false
+                runCatching { TrashStore.clear(app) }
                 when (scope) {
                     CleanSlateScope.ALL_CONVERSATIONS -> {
                         conversations.clear()
                         activeConversationId = null
+                        showTrashScreen = false
                         selectedTab = TelaTab.SETTINGS
                     }
                     CleanSlateScope.RESET_APP -> {
                         conversations.clear()
                         activeConversationId = null
+                        showTrashScreen = false
                         resetSettingsToDefaults()
                         runCatching { SenderOverrides.clear(app) }
                         runCatching { SecureStore.clear(app) }
                         runCatching { prefs.edit().clear().apply() }
+                        categoryTags = emptyMap()
                         blockedSenderCount = 0
                         trustedSenderCount = 0
                         mutedThreadIds = emptySet()
@@ -2674,34 +2727,249 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Deletes selected SMS and MMS rows through the Telephony provider. Deleting an
-     * MMS also removes its stored parts, addresses and any local attachment copy.
-     * Returns the number of messages deleted.
+     * Safe delete: moves selected SMS and MMS to Tela's local Trash instead of
+     * deleting them from Android's provider immediately. The rows stay in the
+     * provider until Trash is emptied or an item is deleted forever, so Undo and
+     * Restore are lossless (including MMS attachments). Returns messages trashed.
      */
-    fun deleteMessages(ids: List<String>): Int {
-        val app = getApplication<Application>()
-        if (ids.isEmpty() || !smsReady) return 0
-        val selected = MmsMapping.parseSelectedMessageIds(ids)
-        if (selected.isEmpty) {
-            actionNotice = "No messages were deleted."
+    fun deleteMessages(ids: List<String>): Int = trashMessages(ids)
+
+    fun trashMessages(ids: List<String>): Int {
+        if (ids.isEmpty()) return 0
+        if (!smsReady) {
+            actionNotice = "Set Tela as your default SMS app and allow SMS permissions first."
             return 0
         }
+        val app = getApplication<Application>()
+        val wanted = ids.toSet()
+        val alreadyTrashed = trashEntries.mapTo(HashSet()) { it.messageId }
+        val now = System.currentTimeMillis()
+        val added = mutableListOf<TrashEntry>()
+        conversations.forEach { conversation ->
+            conversation.messages.forEach { message ->
+                if (message.id in wanted && message.id !in alreadyTrashed &&
+                    added.none { it.messageId == message.id }
+                ) {
+                    added += TrashEntry(
+                        messageId = message.id,
+                        conversationId = conversation.id,
+                        threadId = message.threadId ?: conversation.threadId,
+                        address = conversation.address,
+                        contactName = conversation.name,
+                        body = message.body,
+                        timeLabel = message.timeLabel,
+                        timestamp = message.timestamp,
+                        isOutgoing = message.isOutgoing,
+                        isMms = message.isMms,
+                        category = message.category,
+                        attachmentCount = message.attachments.size,
+                        trashedAtMs = now,
+                    )
+                }
+            }
+        }
+        if (added.isEmpty()) {
+            actionNotice = "Nothing to move to Trash."
+            return 0
+        }
+        trashEntries = runCatching { TrashStore.add(app, added) }.getOrDefault(trashEntries + added)
+        lastTrashBatchIds = added.map { it.messageId }
+        canUndoTrash = true
+        hideMessagesFromState(added.mapTo(HashSet()) { it.messageId })
+        actionNotice = "${added.size} message${if (added.size == 1) "" else "s"} moved to Trash. " +
+            "Tap Undo to restore, or empty Trash from Settings."
+        runCatching { TelaWidgetProvider.refreshAsync(app) }
+        return added.size
+    }
+
+    private fun hideMessagesFromState(ids: Set<String>) {
+        for (index in conversations.indices.reversed()) {
+            val conversation = conversations[index]
+            val remaining = conversation.messages.filter { it.id !in ids }
+            if (remaining.size == conversation.messages.size) continue
+            if (remaining.isEmpty() && conversation.threadId != null) {
+                conversations.removeAt(index)
+            } else {
+                conversations[index] = conversation.copy(
+                    messages = remaining,
+                    unreadCount = remaining.count { !it.isOutgoing && it.isUnread },
+                )
+            }
+        }
+    }
+
+    /** Restores the last trashed batch from the snackbar Undo action. */
+    fun undoLastTrash(): Boolean {
+        if (lastTrashBatchIds.isEmpty()) return false
+        val ids = lastTrashBatchIds
+        val app = getApplication<Application>()
+        trashEntries = runCatching { TrashStore.remove(app, ids) }.getOrDefault(trashEntries)
+        lastTrashBatchIds = emptyList()
+        canUndoTrash = false
+        refreshInbox()
+        actionNotice = "${ids.size} message${if (ids.size == 1) "" else "s"} restored from Trash."
+        return true
+    }
+
+    fun openTrash() {
+        showTrashScreen = true
+    }
+
+    fun closeTrash() {
+        showTrashScreen = false
+    }
+
+    /** Restores one or more Trash entries by taking them out of Tela's hidden list. */
+    fun restoreTrashMessages(ids: Collection<String>): Int {
+        val wanted = ids.filter { it.isNotBlank() }.distinct()
+        if (wanted.isEmpty()) return 0
+        val app = getApplication<Application>()
+        trashEntries = runCatching { TrashStore.remove(app, wanted) }.getOrDefault(trashEntries)
+        lastTrashBatchIds = lastTrashBatchIds - wanted.toSet()
+        if (lastTrashBatchIds.isEmpty()) canUndoTrash = false
+        refreshInbox()
+        actionNotice = "${wanted.size} message${if (wanted.size == 1) "" else "s"} restored. " +
+            "If a row was already removed from Android's SMS store, Tela cannot bring it back."
+        return wanted.size
+    }
+
+    fun restoreAllTrash(): Int = restoreTrashMessages(trashEntries.map { it.messageId })
+
+    /**
+     * Permanent delete from Trash: removes the provider row, MMS parts/addresses,
+     * delivery records and any saved star. This cannot be undone.
+     */
+    fun permanentlyDeleteTrash(ids: Collection<String>): Int {
+        val wanted = ids.filter { it.isNotBlank() }.distinct()
+        if (wanted.isEmpty()) return 0
+        if (!smsReady) {
+            actionNotice = "Set Tela as your default SMS app and allow SMS permissions first."
+            return 0
+        }
+        val app = getApplication<Application>()
+        val selected = MmsMapping.parseSelectedMessageIds(wanted)
         val deletedSms = runCatching { TelephonyRepository.deleteMessages(app, selected.smsRowIds) }.getOrDefault(0)
         val deletedMms = runCatching { TelephonyRepository.deleteMmsMessages(app, selected.mmsRowIds) }.getOrDefault(0)
-        val deleted = deletedSms + deletedMms
-        if (deleted > 0) {
-            val deletedIds = selected.starredIds
-            runCatching { StarredMessages.removeIds(app, deletedIds) }
-            starredMessageIds = starredMessageIds - deletedIds
-        }
+        runCatching { StarredMessages.removeIds(app, wanted) }
+        starredMessageIds = starredMessageIds - wanted.toSet()
+        trashEntries = runCatching { TrashStore.remove(app, wanted) }.getOrDefault(trashEntries)
+        val remainingLast = lastTrashBatchIds - wanted.toSet()
+        lastTrashBatchIds = remainingLast
+        if (remainingLast.isEmpty()) canUndoTrash = false
         refreshInbox()
-        actionNotice = if (deleted > 0) {
-            "$deleted message${if (deleted == 1) "" else "s"} deleted."
-        } else {
-            "No messages were deleted."
-        }
+        actionNotice = "${wanted.size} message${if (wanted.size == 1) "" else "s"} permanently deleted."
         runCatching { TelaWidgetProvider.refreshAsync(app) }
-        return deleted
+        return deletedSms + deletedMms
+    }
+
+    fun emptyTrash(): Int = permanentlyDeleteTrash(trashEntries.map { it.messageId })
+
+    // ---- Inbox-level multi-select bulk actions ----
+
+    /** Archives or unarchives every selected conversation that has a provider thread. */
+    fun archiveConversations(ids: Collection<String>, archived: Boolean = true): Int {
+        val app = getApplication<Application>()
+        var changed = 0
+        ids.forEach { id ->
+            val threadId = conversations.firstOrNull { it.id == id }?.threadId ?: return@forEach
+            ThreadPrefs.setArchived(app, threadId, archived)
+            changed++
+        }
+        archivedThreadIds = ThreadPrefs.archivedThreadIds(app)
+        if (changed > 0) {
+            actionNotice = if (archived) {
+                "Archived $changed conversation${if (changed == 1) "" else "s"}."
+            } else {
+                "Moved $changed conversation${if (changed == 1) "" else "s"} back to the inbox."
+            }
+        }
+        return changed
+    }
+
+    fun markConversationsRead(ids: Collection<String>): Int {
+        var changed = 0
+        ids.forEach { id ->
+            val conversation = conversations.firstOrNull { it.id == id } ?: return@forEach
+            if (conversation.unreadCount > 0 || conversation.messages.any { it.isUnread }) {
+                markReadInternal(id, updateProvider = true)
+                changed++
+            }
+        }
+        if (changed > 0) actionNotice = "Marked $changed conversation${if (changed == 1) "" else "s"} read."
+        return changed
+    }
+
+    /** Saves (stars) the latest message of each selected conversation. */
+    fun saveConversations(ids: Collection<String>, saved: Boolean = true): Int {
+        val app = getApplication<Application>()
+        var changed = 0
+        ids.forEach { id ->
+            val messageId = conversations.firstOrNull { it.id == id }
+                ?.messages?.lastOrNull { it.id.isNotBlank() }?.id ?: return@forEach
+            val already = messageId in starredMessageIds
+            if (already != saved) {
+                runCatching { StarredMessages.setStarred(app, messageId, saved) }.onSuccess { changed++ }
+            }
+        }
+        starredMessageIds = runCatching { StarredMessages.starredIds(app) }.getOrDefault(starredMessageIds)
+        if (changed > 0) {
+            actionNotice = if (saved) {
+                "$changed conversation${if (changed == 1) "" else "s"} had their latest message saved."
+            } else {
+                "Removed $changed saved message${if (changed == 1) "" else "s"}."
+            }
+            runCatching { TelaWidgetProvider.refreshAsync(app) }
+        }
+        return changed
+    }
+
+    /** Tags every selected conversation's sender, or clears the tag with null. */
+    fun tagConversations(ids: Collection<String>, category: TelaCategory?): Int {
+        val addresses = ids.mapNotNull { id -> conversations.firstOrNull { it.id == id }?.address }
+            .distinct()
+        if (addresses.isEmpty()) return 0
+        val app = getApplication<Application>()
+        categoryTags = runCatching { CategoryTagStore.setTags(app, addresses, category) }
+            .getOrDefault(categoryTags)
+        if (category != null) {
+            for (index in conversations.indices) {
+                val conversation = conversations[index]
+                if (conversation.id in ids) {
+                    conversations[index] = CategoryTagStore.applyTag(conversation, categoryTags)
+                }
+            }
+        } else {
+            refreshInbox()
+        }
+        actionNotice = if (category != null) {
+            "Tagged ${addresses.size} sender${if (addresses.size == 1) "" else "s"} as ${category.label}."
+        } else {
+            "Removed category tags; Shield classification applies again."
+        }
+        return addresses.size
+    }
+
+    /** Moves every message in the selected conversations to Trash. */
+    fun trashConversations(ids: Collection<String>): Int {
+        val wanted = ids.toSet()
+        val messageIds = conversations
+            .filter { it.id in wanted }
+            .flatMap { conversation -> conversation.messages.map { it.id } }
+        return trashMessages(messageIds)
+    }
+
+    /** Duplicate copies in the currently loaded inbox, newest first. */
+    fun duplicateGroups(): List<app.tela.sms.data.DuplicateGroup> =
+        DuplicateMessages.find(conversations.toList(), SenderOverrides::normalizeKey)
+
+    /** Moves every extra duplicate copy to Trash, keeping the first copy of each. */
+    fun removeDuplicates(): Int {
+        val extra = DuplicateMessages.extraIds(duplicateGroups())
+        if (extra.isEmpty()) {
+            actionNotice = "No duplicate messages found."
+            return 0
+        }
+        return trashMessages(extra)
     }
 
     // ---- Thread export and fraud evidence (user-initiated SAF) ----
@@ -3426,12 +3694,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private const val UNLOCK_LOCKOUT_MS = 30_000L
         private const val AUTO_UPDATE_RECHECK_MS = 6 * 60 * 60 * 1000L
         private const val UPDATE_SNOOZE_MS = 12 * 60 * 60 * 1000L
-        private val AUTO_CLEAN_CATEGORIES = listOf(
-            TelaCategory.OTP,
-            TelaCategory.TRANSACTIONS,
-            TelaCategory.PROMOTIONS,
-            TelaCategory.SPAM,
-        )
+        private val AUTO_CLEAN_CATEGORIES = TelaCategory.entries.toList()
     }
 
     private data class AutomationSnapshot(

@@ -27,12 +27,7 @@ object FlowAutomation {
     private const val DUE_GRACE_MS = 60_000L
     private const val DAY_MS = 24L * 60L * 60L * 1000L
 
-    private val AUTO_CLEAN_CATEGORIES = listOf(
-        TelaCategory.OTP,
-        TelaCategory.TRANSACTIONS,
-        TelaCategory.PROMOTIONS,
-        TelaCategory.SPAM,
-    )
+    private val AUTO_CLEAN_CATEGORIES = TelaCategory.entries.toList()
 
     fun scheduleOtpDeletion(context: Context, rowId: Long, threadId: Long, delayMinutes: Int) {
         if (rowId <= 0L || delayMinutes <= 0) return

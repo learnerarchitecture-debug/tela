@@ -3,8 +3,11 @@
 > **Status: in progress.** `3.1.0-alpha01` ships section 1, **Updates and release
 > notes**: new-release popup, opt-in automatic downloads with a Wi-Fi-only default,
 > pause/resume/cancel downloads, one-tap install, what's new after updating, update
-> channel choice and the installed build number. The remaining sections are still
-> planned, not started. This is the next minor after `3.0.x`. It picks up
+> channel choice and the installed build number. `3.1.0-alpha02` ships section 4,
+> **Selection, bulk actions and safe delete**: local Trash with Undo and restore,
+> inbox multi-select bulk actions, smart conversation selection, clear delete
+> confirmations, duplicate cleanup, encrypted category tags and auto-clean for any
+> category. The remaining sections are still planned, not started. This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update
 > flow, a fresher UI, deeper security and powerful "select to delete" — into a concrete

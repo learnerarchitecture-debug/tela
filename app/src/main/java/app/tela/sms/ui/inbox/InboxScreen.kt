@@ -1,7 +1,13 @@
 package app.tela.sms.ui.inbox
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,28 +26,41 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,7 +84,10 @@ import app.tela.sms.data.InboxDateRange
 import app.tela.sms.data.InboxFilter
 import app.tela.sms.data.InboxSearch
 import app.tela.sms.data.InboxSearchFlag
+import app.tela.sms.data.SelectionSummary
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.data.permanentDeleteNote
+import app.tela.sms.data.summarizeSelection
 import app.tela.sms.ui.SmsSetupActions
 import app.tela.sms.ui.SmsSetupCard
 import app.tela.sms.ui.TelaViewModel
@@ -87,9 +109,19 @@ fun InboxScreen(
     var showSaved by rememberSaveable { mutableStateOf(false) }
     var searchFlags by remember { mutableStateOf(emptySet<InboxSearchFlag>()) }
     var searchDateRange by rememberSaveable { mutableStateOf(InboxDateRange.ANY_TIME) }
+    var inboxSelecting by remember { mutableStateOf(false) }
+    var selectionIds by remember { mutableStateOf(emptySet<String>()) }
+    var showInboxMenu by remember { mutableStateOf(false) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
+    var showTagDialog by remember { mutableStateOf(false) }
+    var showDuplicates by remember { mutableStateOf(false) }
     val composeRequest = viewModel.composeRequest
     LaunchedEffect(composeRequest) {
         if (composeRequest != null) showNewMessage = true
+    }
+    BackHandler(enabled = inboxSelecting) {
+        inboxSelecting = false
+        selectionIds = emptySet()
     }
 
     val allConversations = viewModel.conversations
@@ -188,6 +220,90 @@ fun InboxScreen(
                         contentDescription = if (showSearch) "Close search" else "Search messages",
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
+                }
+                Box {
+                    IconButton(onClick = { showInboxMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Inbox options",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showInboxMenu,
+                        onDismissRequest = { showInboxMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Select conversations") },
+                            leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
+                            onClick = {
+                                showInboxMenu = false
+                                inboxSelecting = true
+                                selectionIds = emptySet()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                val trashCount = viewModel.trashEntries.size
+                                Text(if (trashCount == 0) "Trash" else "Trash ($trashCount)")
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null) },
+                            onClick = {
+                                showInboxMenu = false
+                                viewModel.openTrash()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Find duplicate messages") },
+                            leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
+                            onClick = {
+                                showInboxMenu = false
+                                showDuplicates = true
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (inboxSelecting) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                inboxSelecting = false
+                                selectionIds = emptySet()
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close selection")
+                        }
+                        Text(
+                            text = "${selectionIds.size} selected",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        val allSelected = filteredConversations.isNotEmpty() &&
+                            filteredConversations.all { it.id in selectionIds }
+                        TextButton(
+                            onClick = {
+                                selectionIds = if (allSelected) {
+                                    emptySet()
+                                } else {
+                                    filteredConversations.map { it.id }.toSet()
+                                }
+                            },
+                            enabled = filteredConversations.isNotEmpty(),
+                        ) {
+                            Text(if (allSelected) "Clear all" else "Select all")
+                        }
+                    }
                 }
             }
 
@@ -406,10 +522,12 @@ fun InboxScreen(
                     ) { conversation ->
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { value ->
-                                when (value) {
-                                    SwipeToDismissBoxValue.StartToEnd -> viewModel.togglePinConversation(conversation.id)
-                                    SwipeToDismissBoxValue.EndToStart -> viewModel.toggleArchiveConversation(conversation.id)
-                                    SwipeToDismissBoxValue.Settled -> Unit
+                                if (!inboxSelecting) {
+                                    when (value) {
+                                        SwipeToDismissBoxValue.StartToEnd -> viewModel.togglePinConversation(conversation.id)
+                                        SwipeToDismissBoxValue.EndToStart -> viewModel.toggleArchiveConversation(conversation.id)
+                                        SwipeToDismissBoxValue.Settled -> Unit
+                                    }
                                 }
                                 // Snap back: the action is applied, the row is not removed.
                                 false
@@ -476,7 +594,23 @@ fun InboxScreen(
                                 isArchived = viewModel.isConversationArchived(conversation),
                                 hasSaved = viewModel.conversationHasSaved(conversation),
                                 contactDndActive = viewModel.isContactDndActive(conversation.address),
-                                onClick = { viewModel.openConversation(conversation.id) },
+                                selectionMode = inboxSelecting,
+                                selected = conversation.id in selectionIds,
+                                onClick = {
+                                    if (inboxSelecting) {
+                                        selectionIds = if (conversation.id in selectionIds) {
+                                            selectionIds - conversation.id
+                                        } else {
+                                            selectionIds + conversation.id
+                                        }
+                                    } else {
+                                        viewModel.openConversation(conversation.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    inboxSelecting = true
+                                    selectionIds = selectionIds + conversation.id
+                                },
                             )
                         }
                     }
@@ -484,18 +618,99 @@ fun InboxScreen(
             }
         }
 
-        ExtendedFloatingActionButton(
-            onClick = { showNewMessage = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 18.dp),
-            shape = RoundedCornerShape(18.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-        ) {
-            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("New message", style = MaterialTheme.typography.labelLarge)
+        if (inboxSelecting) {
+            val hasSelection = selectionIds.isNotEmpty()
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 6.dp,
+            ) {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                viewModel.markConversationsRead(selectionIds)
+                                inboxSelecting = false
+                                selectionIds = emptySet()
+                            },
+                            enabled = hasSelection,
+                        ) {
+                            Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Read")
+                        }
+                        TextButton(
+                            onClick = {
+                                viewModel.archiveConversations(selectionIds, archived = true)
+                                inboxSelecting = false
+                                selectionIds = emptySet()
+                            },
+                            enabled = hasSelection,
+                        ) {
+                            Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Archive")
+                        }
+                        TextButton(
+                            onClick = {
+                                viewModel.saveConversations(selectionIds, saved = true)
+                                inboxSelecting = false
+                                selectionIds = emptySet()
+                            },
+                            enabled = hasSelection,
+                        ) {
+                            Icon(Icons.Rounded.StarOutline, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Save")
+                        }
+                        TextButton(
+                            onClick = { showTagDialog = true },
+                            enabled = hasSelection,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Tag")
+                        }
+                        TextButton(
+                            onClick = { confirmBulkDelete = true },
+                            enabled = hasSelection,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text("Move to Trash", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        } else {
+            ExtendedFloatingActionButton(
+                onClick = { showNewMessage = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 18.dp),
+                shape = RoundedCornerShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("New message", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 
@@ -515,8 +730,187 @@ fun InboxScreen(
             },
         )
     }
+
+    if (confirmBulkDelete) {
+        val selectedConversations = allConversations.filter { it.id in selectionIds }
+        val summary = summarizeSelection(
+            selectedConversations.flatMap { it.messages },
+            viewModel.starredMessageIds,
+        )
+        AlertDialog(
+            onDismissRequest = { confirmBulkDelete = false },
+            title = { Text("Move to Trash?") },
+            text = {
+                Text(
+                    buildString {
+                        append("Moves ${summary.smsCount} SMS and ${summary.mmsCount} MMS from ")
+                        append("${selectedConversations.size} conversation")
+                        append(if (selectedConversations.size == 1) "" else "s")
+                        append(" to Tela's local Trash. Nothing is permanently deleted yet: restore from Trash ")
+                        append("until you empty it, or delete an item forever there. Saved stars stay in Trash ")
+                        append("until permanent delete.")
+                        if (summary.mmsCount > 0) {
+                            append(" Permanent delete also removes the MMS attachment parts and address rows.")
+                        }
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmBulkDelete = false
+                        val ids = selectionIds
+                        inboxSelecting = false
+                        selectionIds = emptySet()
+                        viewModel.trashConversations(ids)
+                    },
+                ) {
+                    Text("Move to Trash", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBulkDelete = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showTagDialog) {
+        var tagChoice by remember { mutableStateOf<TelaCategory?>(null) }
+        AlertDialog(
+            onDismissRequest = { showTagDialog = false },
+            title = { Text("Tag ${selectionIds.size} conversation${if (selectionIds.size == 1) "" else "s"}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = "A tag overrides Shield's automatic category for these senders in the inbox and filters. " +
+                            "You can remove it any time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TagOptionRow(
+                        label = "Automatic (remove tag)",
+                        selected = tagChoice == null,
+                        onClick = { tagChoice = null },
+                    )
+                    TelaCategory.entries.forEach { category ->
+                        TagOptionRow(
+                            label = category.label,
+                            selected = tagChoice == category,
+                            onClick = { tagChoice = category },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showTagDialog = false
+                        viewModel.tagConversations(selectionIds, tagChoice)
+                        inboxSelecting = false
+                        selectionIds = emptySet()
+                    },
+                ) {
+                    Text("Apply tag")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTagDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showDuplicates) {
+        val groups = viewModel.duplicateGroups()
+        val extraCount = groups.sumOf { it.extraIds.size }
+        AlertDialog(
+            onDismissRequest = { showDuplicates = false },
+            title = { Text("Duplicate messages") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (groups.isEmpty()) {
+                        Text(
+                            text = "No duplicate copies were found in the loaded inbox. Tela compares sender, " +
+                                "direction, text and timestamp on this phone only.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        Text(
+                            text = "Found $extraCount extra cop${if (extraCount == 1) "y" else "ies"} in " +
+                                "${groups.size} group${if (groups.size == 1) "" else "s"}. Tela keeps the first " +
+                                "copy and moves the extras to Trash so you can review or undo them.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        groups.take(12).forEach { group ->
+                            Column {
+                                Text(
+                                    text = group.bodyPreview.replace('\n', ' ').take(110),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${group.copies.size} copies • ${group.copies.joinToString(", ") { it.conversationName }.take(80)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (groups.size > 12) {
+                            Text(
+                                text = "+ ${groups.size - 12} more groups",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (groups.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            showDuplicates = false
+                            viewModel.removeDuplicates()
+                        },
+                    ) {
+                        Text("Move extras to Trash")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDuplicates = false }) { Text("Close") }
+            },
+        )
+    }
 }
 
+@Composable
+private fun TagOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Spacer(Modifier.width(8.dp))
+        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationRow(
     conversation: Conversation,
@@ -524,26 +918,40 @@ private fun ConversationRow(
     isArchived: Boolean,
     hasSaved: Boolean,
     contactDndActive: Boolean,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
-    val borderColor = when (conversation.category) {
-        TelaCategory.FRAUD -> scheme.error.copy(alpha = 0.38f)
-        TelaCategory.SPAM -> scheme.tertiary.copy(alpha = 0.30f)
+    val borderColor = when {
+        selected -> scheme.primary
+        conversation.category == TelaCategory.FRAUD -> scheme.error.copy(alpha = 0.38f)
+        conversation.category == TelaCategory.SPAM -> scheme.tertiary.copy(alpha = 0.30f)
         else -> scheme.outlineVariant.copy(alpha = 0.65f)
     }
     Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(24.dp),
-        color = scheme.surface,
+        color = if (selected) scheme.primaryContainer.copy(alpha = 0.35f) else scheme.surface,
         contentColor = scheme.onSurface,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selectionMode) {
+                Icon(
+                    imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (selected) "Selected" else "Not selected",
+                    tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             TelaAvatar(
                 initials = conversation.initials,
                 colorIndex = conversation.avatarColorIndex,

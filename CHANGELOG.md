@@ -4,6 +4,60 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0-alpha02] - 2027-01-01
+
+Selection, bulk actions and safe delete release: delete moves messages to a
+local Trash with Undo first, Trash restores or permanently deletes them, the
+inbox gets multi-select with bulk actions, conversations get smart selection,
+duplicates can be moved to Trash, senders can be tagged, and auto-clean covers
+every category. Real on-device SMS is unchanged. Everything runs on the phone;
+0 sent to cloud by Tela.
+
+### Added
+
+- **Local Trash and Undo.** Deleting messages from a conversation, the inbox
+  selection or duplicate cleanup moves them to Tela's encrypted local Trash.
+  Provider rows are untouched until Trash is emptied, so Restore and Undo work
+  losslessly. The snackbar offers Undo for the last batch. A dedicated Trash
+  screen lists trashed messages with Restore and Delete forever, plus Empty
+  trash, and Settings links to it.
+- **Inbox multi-select and bulk actions.** Long-press an inbox row or choose
+  Select conversations from the inbox menu. Select all, mark read, archive,
+  save the latest message, tag the sender or move the selected conversations
+  to Trash. Swipe actions pause while selecting.
+- **Smart selection in conversations.** The selection bar adds a menu to select
+  all messages, all from this sender, all in the conversation's category, by
+  type (OTP, links, attachments, MMS, SMS) and by date range (last 7 days, last
+  30 days, older than 30 days).
+- **Clearer delete confirmations.** Every move-to-Trash and permanent-delete
+  prompt counts SMS, MMS, MMS attachment parts, address rows and stars, and
+  explains what permanent delete removes. Trash keeps the exact provider
+  behavior: no recycle bin exists in Android's SMS store.
+- **Duplicate cleanup.** Finds copies with the same normalized sender,
+  direction, text and timestamp in the loaded inbox, keeps the first copy and
+  moves the extras to Trash for review.
+- **Category tags.** Tag selected senders with any Tela category to override
+  Shield's automatic label in the inbox and filters; remove the tag to return
+  to automatic classification. Stored encrypted on the phone.
+- **Auto-clean any category.** Scheduled cleanup rules now offer every
+  category, including Personal, all off by default. When enabled, Personal is
+  only deleted if the user turns it on explicitly.
+
+### Changed
+
+- Clean Slate now clears the local Trash layer too and notes that it skips
+  Trash and cannot be undone.
+- Auto-clean copy no longer says Personal is never touched; it explains that
+  Personal is only touched when enabled.
+- `versionCode` 20 -> 21, `versionName` `3.1.0-alpha01` -> `3.1.0-alpha02`.
+
+### Tested
+
+- Unit tests for smart selection, selection summaries, duplicate grouping and
+  normalized addresses, and Trash encoding/decoding with corrupt-data limits.
+- Existing unit tests remain green (327 total); lint stays at the 2
+  pre-existing warnings; instrumented test sources compile.
+
 ## [Unreleased]
 
 ### Added

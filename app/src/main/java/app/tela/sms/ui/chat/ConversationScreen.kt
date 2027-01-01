@@ -86,8 +86,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -135,7 +137,12 @@ import app.tela.sms.data.LinkShield
 import app.tela.sms.data.LinkVerdict
 import app.tela.sms.data.Message
 import app.tela.sms.data.MessageAttachment
+import app.tela.sms.data.MessageSelection
 import app.tela.sms.data.OtpExtractor
+import app.tela.sms.data.SelectionType
+import app.tela.sms.data.SelectionDateRange
+import app.tela.sms.data.permanentDeleteNote
+import app.tela.sms.data.summarizeSelection
 import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.UpiPaymentGuard
@@ -210,6 +217,8 @@ fun ConversationScreen(
     onSetMessagesStarred: (List<String>, Boolean) -> Unit = { _, _ -> },
     onForwardMessage: (String) -> Unit = {},
     onDeleteMessages: (List<String>) -> Int = { 0 },
+    canUndoTrash: Boolean = false,
+    onUndoTrash: () -> Boolean = { false },
     quickReplies: List<QuickReply> = emptyList(),
     exportThreadFileName: (Boolean) -> String = { if (it) "tela-thread.json" else "tela-thread.txt" },
     onExportThread: (android.net.Uri, Boolean, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, _, _ -> },
@@ -328,8 +337,14 @@ fun ConversationScreen(
 
     LaunchedEffect(notice) {
         if (notice != null) {
+            val undoAvailable = canUndoTrash
             onNoticeShown()
-            snackbarHostState.showSnackbar(notice)
+            val result = snackbarHostState.showSnackbar(
+                message = notice,
+                actionLabel = if (undoAvailable) "Undo" else null,
+                duration = if (undoAvailable) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) onUndoTrash()
         }
     }
 
@@ -360,11 +375,14 @@ fun ConversationScreen(
                         SelectionTopBar(
                             count = selectedMessages.size,
                             allStarred = allSelectedStarred,
+                            conversation = conversation,
+                            selectedMessages = selectedMessages,
                             onClose = { selectedIds = emptySet() },
                             onStar = {
                                 onSetMessagesStarred(selectedMessages.map { it.id }, !allSelectedStarred)
                             },
                             onDelete = { showDeleteConfirm = true },
+                            onSelect = { next -> selectedIds = next },
                         )
                     } else {
                         ConversationTopBar(
@@ -639,19 +657,27 @@ fun ConversationScreen(
     }
 
     if (showDeleteConfirm) {
-        val mmsCount = selectedIds.count { it.startsWith("mms-") }
-        val count = selectedIds.size
+        val summary = summarizeSelection(selectedMessages, starredMessageIds)
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(if (count == 1) "Delete this message?" else "Delete $count messages?") },
+            title = { Text("Move to Trash?") },
             text = {
                 Text(
                     buildString {
-                        append("This removes the selected message${if (count == 1) "" else "s"} from this phone's SMS app.")
-                        if (mmsCount > 0) {
-                            append(if (mmsCount == 1) " The MMS photo and text are removed too." else " The $mmsCount MMS photos and texts are removed too.")
+                        append("Moves ${summary.smsCount} SMS and ${summary.mmsCount} MMS to Tela's local Trash. ")
+                        append("Nothing is permanently deleted yet: restore them from Trash, or empty Trash later.\n\n")
+                        append("Permanent delete from Trash removes those rows from Android's SMS store")
+                        if (summary.attachmentCount > 0) {
+                            append(", including ${summary.attachmentCount} MMS attachment part")
+                            append(if (summary.attachmentCount == 1) "" else "s")
+                            append(" and address rows")
+                        } else if (summary.mmsCount > 0) {
+                            append(", including the MMS address rows")
                         }
-                        append(" Any stars on deleted messages are removed too.")
+                        append(".")
+                        if (summary.starredCount > 0) {
+                            append(" ${summary.starredCount} saved star${if (summary.starredCount == 1) "" else "s"} stay until then.")
+                        }
                     },
                 )
             },
@@ -664,7 +690,7 @@ fun ConversationScreen(
                         onDeleteMessages(ids)
                     },
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text("Move to Trash", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -678,11 +704,17 @@ fun ConversationScreen(
 private fun SelectionTopBar(
     count: Int,
     allStarred: Boolean,
+    conversation: Conversation,
+    selectedMessages: List<Message>,
     onClose: () -> Unit,
     onStar: () -> Unit,
     onDelete: () -> Unit,
+    onSelect: (Set<String>) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var smartMenuOpen by remember { mutableStateOf(false) }
+    val messages = conversation.messages
+    val selectedCategory = selectedMessages.firstOrNull()?.category ?: conversation.category
     Surface(
         color = scheme.surface,
         contentColor = scheme.onSurface,
@@ -713,10 +745,73 @@ private fun SelectionTopBar(
                     tint = if (allStarred) scheme.tertiary else scheme.onSurfaceVariant,
                 )
             }
+            Box {
+                IconButton(onClick = { smartMenuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.DoneAll,
+                        contentDescription = "Smart select",
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(
+                    expanded = smartMenuOpen,
+                    onDismissRequest = { smartMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Select all (${messages.size})") },
+                        onClick = {
+                            smartMenuOpen = false
+                            onSelect(MessageSelection.selectAll(messages))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Select all from this sender") },
+                        onClick = {
+                            smartMenuOpen = false
+                            onSelect(MessageSelection.fromSender(messages))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Select all in ${selectedCategory.label}") },
+                        onClick = {
+                            smartMenuOpen = false
+                            onSelect(MessageSelection.byCategory(messages, selectedCategory))
+                        },
+                    )
+                    HorizontalDivider()
+                    SelectionType.entries.forEach { type ->
+                        DropdownMenuItem(
+                            text = { Text(type.label) },
+                            onClick = {
+                                smartMenuOpen = false
+                                onSelect(MessageSelection.byType(messages, type))
+                            },
+                        )
+                    }
+                    HorizontalDivider()
+                    SelectionDateRange.entries.forEach { range ->
+                        DropdownMenuItem(
+                            text = { Text(range.label) },
+                            onClick = {
+                                smartMenuOpen = false
+                                onSelect(MessageSelection.byDateRange(messages, range))
+                            },
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Clear selection") },
+                        onClick = {
+                            smartMenuOpen = false
+                            onSelect(emptySet())
+                        },
+                    )
+                }
+            }
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Rounded.Delete,
-                    contentDescription = "Delete selected",
+                    contentDescription = "Move selected to Trash",
                     tint = scheme.error,
                 )
             }

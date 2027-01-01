@@ -9,6 +9,17 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0-alpha02" to """
+            Selection, bulk actions and safe delete
+            - Deleting messages now moves them to Tela's local Trash first, with an Undo action in the snackbar.
+            - Trash holds the real SMS and MMS rows until you restore them or delete them forever. Empty Trash removes those rows from Android's SMS store.
+            - Long-press an inbox row for multi-select, then mark read, archive, save, tag or move whole conversations to Trash.
+            - Conversation selection gains smart picks: all messages, from this sender, by category, by type (OTP, links, attachments, MMS, SMS) and by date range.
+            - Delete confirmations now count SMS, MMS, attachment parts and stars before you commit.
+            - Find duplicate messages in the loaded inbox and move extra copies to Trash, keeping the first copy.
+            - Tag a sender with a category to override Shield's automatic label; clear the tag to return to automatic classification.
+            - Auto-clean can now choose any category, including Personal, and stays off until you enable it.
+        """.trimIndent(),
         "3.1.0-alpha01" to """
             Updates and release notes
             - A new-release popup shows what changed, the version and the download size, with Update, Remind me later and Skip version.

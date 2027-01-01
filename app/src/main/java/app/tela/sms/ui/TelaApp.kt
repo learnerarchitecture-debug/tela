@@ -72,6 +72,7 @@ import app.tela.sms.data.Conversation
 import app.tela.sms.data.TelaTab
 import app.tela.sms.ui.chat.ConversationScreen
 import app.tela.sms.ui.inbox.InboxScreen
+import app.tela.sms.ui.trash.TrashScreen
 import app.tela.sms.ui.launch.TelaLaunchScreen
 import app.tela.sms.ui.ledger.LedgerScreen
 import app.tela.sms.ui.onboarding.OnboardingScreen
@@ -209,11 +210,15 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
     }
 }
 
+private const val TRASH_SCREEN_KEY = "__tela_trash__"
+
 @Composable
 private fun TelaMain(viewModel: TelaViewModel) {
     val smsActions = rememberSmsSetupActions(viewModel)
+    val activeScreen = viewModel.activeConversationId
+        ?: if (viewModel.showTrashScreen) TRASH_SCREEN_KEY else null
     AnimatedContent(
-        targetState = viewModel.activeConversationId,
+        targetState = activeScreen,
         transitionSpec = {
             if (targetState != null) {
                 (slideInHorizontally(animationSpec = tween(300)) { it / 3 } + fadeIn(tween(260))) togetherWith
@@ -225,7 +230,9 @@ private fun TelaMain(viewModel: TelaViewModel) {
         },
         label = "tela_main_navigation",
     ) { activeId ->
-        if (activeId != null) {
+        if (activeId == TRASH_SCREEN_KEY) {
+            TrashScreen(viewModel = viewModel, onBack = viewModel::closeTrash)
+        } else if (activeId != null) {
             val conversation = viewModel.conversations.firstOrNull { it.id == activeId }
             if (conversation == null) {
                 LaunchedEffect(activeId) { viewModel.closeConversation() }
@@ -295,6 +302,8 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     onSetMessagesStarred = { ids, starred -> viewModel.setMessagesStarred(ids, starred) },
                     onForwardMessage = { body -> viewModel.forwardMessage(body) },
                     onDeleteMessages = { ids -> viewModel.deleteMessages(ids) },
+                    canUndoTrash = viewModel.canUndoTrash,
+                    onUndoTrash = viewModel::undoLastTrash,
                     quickReplies = viewModel.quickReplies,
                     exportThreadFileName = { json -> viewModel.exportThreadFileName(conversation.id, json) },
                     onExportThread = { uri, json, redactOtp, onResult ->
@@ -408,8 +417,20 @@ private fun MainTabs(
     val notice = viewModel.actionNotice
     LaunchedEffect(notice) {
         if (notice != null) {
+            val undoAvailable = viewModel.canUndoTrash
             viewModel.clearActionNotice()
-            snackbarHostState.showSnackbar(notice)
+            val result = snackbarHostState.showSnackbar(
+                message = notice,
+                actionLabel = if (undoAvailable) "Undo" else null,
+                duration = if (undoAvailable) {
+                    androidx.compose.material3.SnackbarDuration.Long
+                } else {
+                    androidx.compose.material3.SnackbarDuration.Short
+                },
+            )
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                viewModel.undoLastTrash()
+            }
         }
     }
 
