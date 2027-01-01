@@ -28,9 +28,15 @@
 > message and Search messages, reboot re-arm for reminders, digests and
 > scheduled backups, reduced-motion support and an accessibility label audit.
 > Within section 6, notification grouping and per-category quiet-hours remain
-> planned. The rest of section 2 (two-pane, settings search/reorg, customisable
-> inbox, empty-state/onboarding refresh, accent theming, iconography polish),
-> the section 3 duress PIN, and sections 7-8 are still planned, not started.
+> planned. `3.1.0-alpha07` ships the section 7 Shield/Ledger increment:
+> spending trends, opt-in budget threshold alerts and ledger corrections
+> (category overrides and "not a transaction" fixes with undo); the offline
+> blocklist, spoofing signals, recurring detection, bills and refunds already
+> shipped in earlier increments and are unchanged. Per-category Shield
+> sensitivity tuning remains planned. The rest of section 2 (two-pane,
+> settings search/reorg, customisable inbox, empty-state/onboarding refresh,
+> accent theming, iconography polish), the section 3 duress PIN, and section 8
+> are still planned, not started.
 > This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update

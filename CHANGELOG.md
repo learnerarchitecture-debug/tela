@@ -4,6 +4,39 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0-alpha07] - 2027-01-01
+
+Shield and Ledger incremental: spending trends, opt-in budget threshold
+alerts, and ledger corrections with an undo path. Real on-device SMS is
+unchanged. Everything runs on the phone; 0 sent to cloud by Tela.
+
+### Added
+
+- **Spending trends.** Month-by-month money in/out from parsed SMS, top
+  category per month, change versus last month and a three-month average.
+- **Budget alerts (opt-in).** One notification per category when spend
+  crosses 80% or 100% of its monthly limit; once per category per state per
+  month; amounts come from the user's own SMS; encrypted alert state.
+- **Ledger corrections.** Tap a transaction to set its category or mark it
+  "not a transaction"; a Corrections card with Undo keeps every fix
+  reversible. The original SMS is never changed.
+- **Tests.** Trend analysis, budget alert policy and ledger corrections unit
+  tested; 376 total unit tests pass.
+
+### Changed
+
+- Budgets, recurring charges, bills, refunds, unusual spends and CSV export
+  read the corrected ledger.
+- `versionCode` 25 -> 26, `versionName` `3.1.0-alpha06` -> `3.1.0-alpha07`.
+
+### Honest limits
+
+- Per-category Shield sensitivity tuning remains planned; Shield keeps its
+  global sensitivity and per-message flag reasons.
+- Budget alerts are checked when Tela is opened (best effort), not instantly.
+- Notification grouping, settings search, incoming MMS retrieval, on-device
+  translation, duress PIN and Wear OS remain planned.
+
 ## [3.1.0-alpha06] - 2027-01-01
 
 Notifications, platform and accessibility: split notification channels with

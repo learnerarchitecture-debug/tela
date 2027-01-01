@@ -39,6 +39,7 @@ object NotificationHelper {
     private const val SHIELD_DIGEST_NOTIFICATION_ID = 0x7f0f0003
     private const val LEDGER_SUMMARY_NOTIFICATION_ID = 0x7f0f0004
     private const val REMINDER_NOTIFICATION_BASE = 0x7f100000
+    private const val BUDGET_ALERT_NOTIFICATION_BASE = 0x7f110000
     private const val BRAND_INDIGO = 0xFF292EA6.toInt()
 
     fun ensureChannels(context: Context) {
@@ -575,6 +576,40 @@ object NotificationHelper {
                 .build()
             NotificationManagerCompat.from(context)
                 .notify(LEDGER_SUMMARY_NOTIFICATION_ID, notification)
+        }
+    }
+
+    /**
+     * Opt-in budget threshold alert (80% or 100% of a monthly category budget).
+     * The amounts come from the user's own parsed SMS; nothing is uploaded and
+     * the same category never alerts twice for the same state in one month.
+     */
+    @SuppressLint("MissingPermission")
+    fun notifyBudgetAlert(context: Context, title: String, text: String, categoryOrdinal: Int) {
+        runCatching {
+            if (!TelephonyPermissions.canPostNotifications(context)) return
+            ensureChannels(context)
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val notificationId = BUDGET_ALERT_NOTIFICATION_BASE + categoryOrdinal.coerceIn(0, 15)
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                notificationId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_AUTOMATION)
+                .setSmallIcon(R.drawable.ic_stat_tela)
+                .setColor(BRAND_INDIGO)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .build()
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
         }
     }
 

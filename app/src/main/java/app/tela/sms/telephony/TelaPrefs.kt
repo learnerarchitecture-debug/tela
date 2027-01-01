@@ -69,6 +69,9 @@ object TelaPrefs {
     const val KEY_LEDGER_SUMMARY_ENABLED = "ledger_summary_enabled"
     const val KEY_LEDGER_SUMMARY_LAST_MONTH = "ledger_summary_last_month"
 
+    /** v3.1.0-alpha07: optional budget threshold alerts (off by default). */
+    const val KEY_LEDGER_BUDGET_ALERTS_ENABLED = "ledger_budget_alerts_enabled"
+
     /** Scheduled encrypted backup interval in days; 0 = off. */
     const val KEY_SCHEDULED_BACKUP_DAYS = "scheduled_backup_days"
     const val KEY_SCHEDULED_BACKUP_LAST_MS = "scheduled_backup_last_ms"

@@ -26,12 +26,21 @@ import app.tela.sms.data.DeliveryState
 import app.tela.sms.data.DuplicateMessages
 import app.tela.sms.data.DuplicateSenderDetector
 import app.tela.sms.data.FraudReportBuilder
+import app.tela.sms.data.BudgetAlertPolicy
+import app.tela.sms.data.BudgetAlertState
+import app.tela.sms.data.BudgetAlertStore
 import app.tela.sms.data.LedgerBudget
 import app.tela.sms.data.LedgerBudgetStore
 import app.tela.sms.data.LedgerCategory
+import app.tela.sms.data.LedgerCorrection
 import app.tela.sms.data.LedgerCsvExporter
+import app.tela.sms.data.LedgerEdit
+import app.tela.sms.data.LedgerEditStore
 import app.tela.sms.data.LedgerSummary
 import app.tela.sms.data.LedgerTransaction
+import app.tela.sms.data.LedgerTrendAnalyzer
+import app.tela.sms.data.LedgerTrends
+import app.tela.sms.data.applyLedgerEdits
 import app.tela.sms.data.MassScamDetector
 import app.tela.sms.data.Message
 import app.tela.sms.data.RecurringCharge
@@ -618,6 +627,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     // v3.0.0-alpha07 catch-ups: monthly Ledger summary and scheduled backups.
                     LedgerSummaryAutomation.postIfDue(app)
                     ScheduledBackup.runIfDue(app)
+                    // v3.1.0-alpha07: opt-in budget threshold alerts.
+                    checkBudgetAlerts()
                 }
             }
         }
@@ -2647,8 +2658,61 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Tela Ledger ----
 
-    fun ledgerTransactions(): List<LedgerTransaction> =
-        runCatching { TelaLedger.parse(conversations.toList()) }.getOrDefault(emptyList())
+    /** Parsed transactions with the user's corrections applied (excluded rows drop out). */
+    fun ledgerTransactions(): List<LedgerTransaction> {
+        val parsed = runCatching { TelaLedger.parse(conversations.toList()) }.getOrDefault(emptyList())
+        val edits = runCatching { LedgerEditStore.all(getApplication()) }.getOrDefault(emptyList())
+        return applyLedgerEdits(parsed, edits)
+    }
+
+    /** Every stored correction, for the Ledger corrections card. */
+    fun ledgerEdits(): List<LedgerEdit> =
+        runCatching { LedgerEditStore.all(getApplication()) }.getOrDefault(emptyList())
+
+    /** Corrections paired with the parsed title, or null when the message is gone. */
+    fun ledgerCorrections(): List<LedgerCorrection> {
+        val edits = ledgerEdits()
+        if (edits.isEmpty()) return emptyList()
+        val parsed = runCatching { TelaLedger.parse(conversations.toList()) }.getOrDefault(emptyList())
+        val titleByMessage = parsed.associateBy { it.messageId }.mapValues { it.value.title }
+        return edits.map { edit ->
+            LedgerCorrection(
+                messageId = edit.messageId,
+                title = titleByMessage[edit.messageId],
+                excluded = edit.excluded,
+                categoryOverride = edit.categoryOverride,
+            )
+        }
+    }
+
+    /** "Not a transaction" fix: the row leaves the ledger; the SMS is untouched. */
+    fun setTransactionExcluded(messageId: String, excluded: Boolean) {
+        val app = getApplication<Application>()
+        runCatching { LedgerEditStore.setExcluded(app, messageId, excluded) }
+        actionNotice = if (excluded) {
+            "Marked as not a transaction. Undo it from the Ledger corrections card."
+        } else {
+            "Back in the ledger again."
+        }
+    }
+
+    /** Category override for one message; only changes the Ledger view. */
+    fun setTransactionCategory(messageId: String, category: LedgerCategory) {
+        val app = getApplication<Application>()
+        runCatching { LedgerEditStore.setCategory(app, messageId, category) }
+        actionNotice = "Category set to ${category.label} for that message."
+    }
+
+    fun resetLedgerEdit(messageId: String) {
+        val app = getApplication<Application>()
+        runCatching { LedgerEditStore.reset(app, messageId) }
+        actionNotice = "Correction undone."
+    }
+
+    /** Month-by-month spending trends from the corrected ledger. */
+    fun ledgerTrends(): LedgerTrends = runCatching {
+        LedgerTrendAnalyzer.analyze(ledgerTransactions())
+    }.getOrDefault(LedgerTrends(months = emptyList(), spendChangeVsLastMonthPct = null, threeMonthAverageOut = null))
 
     fun ledgerSummary(): LedgerSummary =
         runCatching { TelaLedger.summarize(ledgerTransactions()) }
@@ -3590,6 +3654,63 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    // ---- Ledger budget threshold alerts (opt-in) ----
+
+    var ledgerBudgetAlertsEnabled by mutableStateOf(
+        runCatching {
+            application
+                .getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+                .getBoolean(TelaPrefs.KEY_LEDGER_BUDGET_ALERTS_ENABLED, false)
+        }.getOrDefault(false),
+    )
+        private set
+
+    fun updateLedgerBudgetAlertsEnabled(enabled: Boolean) {
+        if (ledgerBudgetAlertsEnabled == enabled) return
+        ledgerBudgetAlertsEnabled = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_LEDGER_BUDGET_ALERTS_ENABLED, enabled) }
+        actionNotice = if (enabled) {
+            "Budget alerts on: one notification per category when spend crosses 80% or 100% of its monthly limit."
+        } else {
+            "Budget alerts off."
+        }
+    }
+
+    /**
+     * Posts at most one alert per category per state per month for budgets that
+     * crossed 80% (NEAR) or 100% (OVER). Amounts come from the user's own
+     * parsed SMS. Best effort: checked when Tela is opened, like the digests.
+     */
+    fun checkBudgetAlerts() {
+        val app = getApplication<Application>()
+        if (!ledgerBudgetAlertsEnabled) return
+        val progress = LedgerBudgetStore.progress(LedgerBudgetStore.all(app), ledgerTransactions())
+        val due = BudgetAlertPolicy.dueAlerts(progress, BudgetAlertStore.all(app))
+        if (due.isEmpty()) return
+        due.forEach { alert ->
+            val percent = if (alert.limit > 0) {
+                (alert.spent / alert.limit * 100).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+            val text = when (alert.state) {
+                BudgetAlertState.NEAR ->
+                    "${alert.category.label} is at $percent% of its monthly budget " +
+                        "(₹%,.0f of ₹%,.0f).".format(alert.spent, alert.limit)
+                BudgetAlertState.OVER ->
+                    "${alert.category.label} has crossed its monthly budget " +
+                        "(₹%,.0f of ₹%,.0f).".format(alert.spent, alert.limit)
+            }
+            NotificationHelper.notifyBudgetAlert(
+                context = app,
+                title = "Tela Ledger budget",
+                text = text,
+                categoryOrdinal = alert.category.ordinal,
+            )
+        }
+        runCatching { BudgetAlertStore.record(app, due) }
     }
 
     // ---- Screenshot protection presets ----

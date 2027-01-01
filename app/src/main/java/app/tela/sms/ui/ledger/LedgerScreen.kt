@@ -3,7 +3,9 @@ package app.tela.sms.ui.ledger
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -58,10 +61,14 @@ import androidx.compose.ui.unit.dp
 import app.tela.sms.data.DetectedBill
 import app.tela.sms.data.FailedPayment
 import app.tela.sms.data.LedgerCategory
+import app.tela.sms.data.LedgerCorrection
 import app.tela.sms.data.LedgerDirection
+import app.tela.sms.data.LedgerEdit
 import app.tela.sms.data.LedgerFilterQuery
 import app.tela.sms.data.LedgerFilters
 import app.tela.sms.data.LedgerTransaction
+import app.tela.sms.data.LedgerTrends
+import app.tela.sms.data.MonthTrend
 import app.tela.sms.data.RefundMatch
 import app.tela.sms.ui.TelaViewModel
 import app.tela.sms.telephony.TelephonyFormatting
@@ -83,6 +90,7 @@ fun LedgerScreen(viewModel: TelaViewModel) {
     val transactions = viewModel.ledgerTransactions()
     val summary = viewModel.ledgerSummary()
     var showBudgetEditor by remember { mutableStateOf(false) }
+    var correctingTransaction by remember { mutableStateOf<LedgerTransaction?>(null) }
     var filterQuery by remember { mutableStateOf(LedgerFilterQuery()) }
     val filteredTransactions = remember(transactions, filterQuery) {
         LedgerFilters.apply(transactions, filterQuery)
@@ -91,6 +99,11 @@ fun LedgerScreen(viewModel: TelaViewModel) {
     val refunds = remember(transactions) { viewModel.refundMatches() }
     val conversationList = viewModel.conversations.toList()
     val failedPayments = remember(conversationList) { viewModel.failedPayments() }
+    val trends = remember(transactions) { viewModel.ledgerTrends() }
+    val corrections = remember(transactions) { viewModel.ledgerCorrections() }
+    val editsById = remember(transactions) {
+        viewModel.ledgerEdits().associateBy { it.messageId }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -139,6 +152,12 @@ fun LedgerScreen(viewModel: TelaViewModel) {
             }
         }
 
+        if (trends.months.isNotEmpty()) {
+            item(key = "trends") {
+                LedgerTrendsCard(trends = trends)
+            }
+        }
+
         val budgetProgress = viewModel.ledgerBudgetProgress()
         item(key = "budgets") {
             LedgerBudgetCard(
@@ -176,12 +195,23 @@ fun LedgerScreen(viewModel: TelaViewModel) {
             }
         }
 
-        // Monthly-summary notification and CSV export share one compact card.
+        if (corrections.isNotEmpty()) {
+            item(key = "corrections") {
+                LedgerCorrectionsCard(
+                    corrections = corrections,
+                    onUndo = { correction -> viewModel.resetLedgerEdit(correction.messageId) },
+                )
+            }
+        }
+
+        // Monthly-summary notification, budget alerts and CSV export share one compact card.
         item(key = "controls") {
             LedgerControlsCard(
                 viewModel = viewModel,
                 summaryEnabled = viewModel.ledgerSummaryEnabled,
                 onToggleSummary = { viewModel.updateLedgerSummaryEnabled(it) },
+                alertsEnabled = viewModel.ledgerBudgetAlertsEnabled,
+                onToggleAlerts = { viewModel.updateLedgerBudgetAlertsEnabled(it) },
             )
         }
 
@@ -240,7 +270,11 @@ fun LedgerScreen(viewModel: TelaViewModel) {
             }
         } else {
             items(filteredTransactions.take(120)) { transaction ->
-                LedgerTransactionRow(transaction = transaction)
+                LedgerTransactionRow(
+                    transaction = transaction,
+                    categoryEdited = editsById[transaction.messageId]?.categoryOverride != null,
+                    onCorrect = { correctingTransaction = transaction },
+                )
             }
         }
 
@@ -253,7 +287,8 @@ fun LedgerScreen(viewModel: TelaViewModel) {
                 Text(
                     text = "Everything is parsed on this phone and stays there. Tela does not link banks, " +
                         "read balances, start payments or upload transactions. Amounts and merchants depend on " +
-                        "how each bank words its SMS.",
+                        "how each bank words its SMS. Tap a transaction to set its category or mark it as not " +
+                        "a transaction - the original SMS is never changed.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(14.dp),
@@ -266,6 +301,15 @@ fun LedgerScreen(viewModel: TelaViewModel) {
         LedgerBudgetEditorDialog(
             viewModel = viewModel,
             onDismiss = { showBudgetEditor = false },
+        )
+    }
+
+    val correcting = correctingTransaction
+    if (correcting != null) {
+        LedgerCorrectionDialog(
+            viewModel = viewModel,
+            transaction = correcting,
+            onDismiss = { correctingTransaction = null },
         )
     }
 }
@@ -396,12 +440,19 @@ private fun LedgerCategoryCard(summary: app.tela.sms.data.LedgerSummary) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LedgerTransactionRow(transaction: LedgerTransaction) {
+private fun LedgerTransactionRow(
+    transaction: LedgerTransaction,
+    categoryEdited: Boolean = false,
+    onCorrect: () -> Unit = {},
+) {
     val scheme = MaterialTheme.colorScheme
     val moneyIn = transaction.direction == LedgerDirection.MONEY_IN
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onCorrect, onLongClick = onCorrect),
         shape = RoundedCornerShape(20.dp),
         color = scheme.surface,
         contentColor = scheme.onSurface,
@@ -431,7 +482,11 @@ private fun LedgerTransactionRow(transaction: LedgerTransaction) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${transaction.category.label}  •  ${transaction.sender}",
+                    text = buildString {
+                        append(transaction.category.label)
+                        if (categoryEdited) append("  •  edited")
+                        append("  •  ${transaction.sender}")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
@@ -453,6 +508,254 @@ private fun LedgerTransactionRow(transaction: LedgerTransaction) {
             )
         }
     }
+}
+
+/** Month-by-month spend, the change vs last month and a three-month average. */
+@Composable
+private fun LedgerTrendsCard(trends: LedgerTrends) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Spending trends",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = "Month by month, read from your SMS on this phone. Tela never links banks.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            trends.months.take(6).forEachIndexed { index, month ->
+                if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                TrendMonthRow(month = month)
+            }
+            val change = trends.spendChangeVsLastMonthPct
+            if (change != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val text = when {
+                    change >= 1.0 -> "Up ${String.format(Locale.getDefault(), "%.0f", change)}% vs last month"
+                    change <= -1.0 -> "Down ${String.format(Locale.getDefault(), "%.0f", -change)}% vs last month"
+                    else -> "Spend in line with last month"
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when {
+                        change >= 1.0 -> scheme.error
+                        change <= -1.0 -> scheme.primary
+                        else -> scheme.onSurfaceVariant
+                    },
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            trends.threeMonthAverageOut?.let { average ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "3-month average spend: ${formatMoney(average)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendMonthRow(month: MonthTrend) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(month.monthLabel, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+            if (month.topCategory != null) {
+                Text(
+                    text = "Top: ${month.topCategory.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "−${formatMoney(month.moneyOut)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.error,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (month.moneyIn > 0.0) {
+                Text(
+                    text = "+${formatMoney(month.moneyIn)} in",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.primary,
+                )
+            }
+        }
+    }
+}
+
+/** Stored corrections with an undo path, so nothing is ever a dead end. */
+@Composable
+private fun LedgerCorrectionsCard(
+    corrections: List<LedgerCorrection>,
+    onUndo: (LedgerCorrection) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Corrections",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = "Your fixes to parsed messages. Stored encrypted on this phone; the original SMS is never changed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            corrections.forEach { correction ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = correction.title ?: "Message no longer in the ledger",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = when {
+                                correction.excluded -> "Marked as not a transaction"
+                                correction.categoryOverride != null ->
+                                    "Category changed to ${correction.categoryOverride.label}"
+                                else -> "Corrected"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { onUndo(correction) }) { Text("Undo") }
+                }
+            }
+        }
+    }
+}
+
+/** Sets a category override or marks a message as not a transaction. */
+@Composable
+private fun LedgerCorrectionDialog(
+    viewModel: TelaViewModel,
+    transaction: LedgerTransaction,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val currentEdit = remember(transaction.messageId) {
+        viewModel.ledgerEdits().firstOrNull { it.messageId == transaction.messageId }
+    }
+    val moneyIn = transaction.direction == LedgerDirection.MONEY_IN
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Correct this transaction") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = transaction.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${transaction.sender}  •  ${if (moneyIn) "+" else "−"}${formatMoney(transaction.amount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Category",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.primary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                val selectedCategory = currentEdit?.categoryOverride ?: transaction.category
+                LedgerCategory.entries.chunked(3).forEach { rowCategories ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowCategories.forEach { category ->
+                            val selected = category == selectedCategory
+                            Surface(
+                                onClick = { viewModel.setTransactionCategory(transaction.messageId, category) },
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) scheme.primaryContainer else scheme.surfaceVariant,
+                                contentColor = if (selected) {
+                                    scheme.onPrimaryContainer
+                                } else {
+                                    scheme.onSurfaceVariant
+                                },
+                            ) {
+                                Text(
+                                    text = category.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "Corrections change only how this message appears in Tela Ledger. " +
+                        "The original SMS is never changed.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        viewModel.setTransactionExcluded(transaction.messageId, true)
+                        onDismiss()
+                    },
+                ) {
+                    Text(
+                        text = "Not a transaction",
+                        color = scheme.error,
+                    )
+                }
+                if (currentEdit != null) {
+                    TextButton(
+                        onClick = {
+                            viewModel.resetLedgerEdit(transaction.messageId)
+                            onDismiss()
+                        },
+                    ) { Text("Undo correction") }
+                }
+                TextButton(onClick = onDismiss) { Text("Done") }
+            }
+        },
+        dismissButton = {},
+    )
 }
 
 @Composable
@@ -612,6 +915,8 @@ private fun LedgerControlsCard(
     viewModel: TelaViewModel,
     summaryEnabled: Boolean,
     onToggleSummary: (Boolean) -> Unit,
+    alertsEnabled: Boolean,
+    onToggleAlerts: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -657,6 +962,28 @@ private fun LedgerControlsCard(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Switch(checked = summaryEnabled, onCheckedChange = onToggleSummary)
+            }
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Budget alerts",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "One notification per category when spend crosses 80% or 100% of its monthly " +
+                            "limit - at most once per state per month. Amounts come from your own SMS. " +
+                            "Off by default; checked when you open Tela.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(checked = alertsEnabled, onCheckedChange = onToggleAlerts)
             }
             HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
             Row(

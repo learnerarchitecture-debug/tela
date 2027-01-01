@@ -9,6 +9,14 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0-alpha07" to """
+            Shield and Ledger incremental
+            - Spending trends: month-by-month money in and out from parsed SMS, with the change versus last month and a three-month average. On-device only.
+            - Budget alerts: opt-in notification when a category budget crosses 80% or 100% of its monthly limit. One alert per category per state per month; amounts come from your own SMS.
+            - Ledger corrections: tap a transaction to set its category or mark it as not a transaction. Corrections change only how the message appears in Tela Ledger - the original SMS is untouched - and every correction can be undone from a corrections card.
+            - Budgets, recurring charges, bills, refunds and unusual spends now respect your corrections, because they all read the corrected ledger.
+            - Still planned, not shipped: per-category Shield sensitivity tuning, notification grouping, settings search, incoming MMS retrieval, on-device translation, duress PIN.
+        """.trimIndent(),
         "3.1.0-alpha06" to """
             Notifications, platform and accessibility
             - Notification channels are split: verification codes and transaction alerts get their own channels (heads-up by default) and everything else stays in the quieter messages channel. Control each kind independently in Android's notification settings.
