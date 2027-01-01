@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -55,9 +56,11 @@ import app.tela.sms.telephony.automation.MessageTemplate as TemplateModel
 import app.tela.sms.telephony.automation.RuleAction
 import app.tela.sms.telephony.automation.RuleTrigger
 import app.tela.sms.telephony.automation.ScheduledMessage
+import app.tela.sms.telephony.automation.ScheduledRepeat
 import app.tela.sms.telephony.automation.ScheduledStatus
 import app.tela.sms.ui.TelaViewModel
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -71,6 +74,7 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
     var showNewTemplate by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<AutomationRule?>(null) }
     var showNewRule by remember { mutableStateOf(false) }
+    var editingScheduled by remember { mutableStateOf<ScheduledMessage?>(null) }
 
     Column {
         SettingsSectionTitle("Automation")
@@ -147,6 +151,7 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
                 scheduled.forEach { message ->
                     ScheduledRow(
                         message = message,
+                        onEdit = { editingScheduled = message },
                         onCancel = { viewModel.cancelScheduled(message.id) },
                         onRemove = { viewModel.deleteScheduled(message.id) },
                     )
@@ -154,8 +159,10 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
             }
             Spacer(modifier = Modifier.height(6.dp))
             CardNote(
-                "Scheduled sends use Android alarms, which are inexact: Doze or a reboot can delay them. " +
-                    "If a send time passed while Tela was closed, the message goes out when Tela next opens.",
+                "Scheduled sends use Android alarms, which are inexact: Doze can delay them. Tela re-arms " +
+                    "pending sends after a reboot, and a send that came due while Tela was closed goes out " +
+                    "when you next open the app. A failed send is never retried; a repeating message queues " +
+                    "its next send only after the current one succeeds.",
             )
 
             SettingDivider()
@@ -474,6 +481,17 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
             },
         )
     }
+
+    editingScheduled?.let { message ->
+        ScheduledEditDialog(
+            message = message,
+            onDismiss = { editingScheduled = null },
+            onSave = { newBody, newTime, repeat ->
+                viewModel.editScheduled(message.id, newBody, newTime, repeat)
+                editingScheduled = null
+            },
+        )
+    }
 }
 
 @Composable
@@ -528,6 +546,7 @@ private fun TemplateRow(
 @Composable
 private fun ScheduledRow(
     message: ScheduledMessage,
+    onEdit: () -> Unit,
     onCancel: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -570,7 +589,12 @@ private fun ScheduledRow(
                     )
                 }
                 Text(
-                    text = formatScheduledAt(message.sendAtEpochMs),
+                    text = formatScheduledAt(message.sendAtEpochMs) +
+                        if (message.repeat != ScheduledRepeat.NONE) {
+                            " • Repeats ${message.repeat.label.lowercase()}"
+                        } else {
+                            ""
+                        },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (pending) scheme.primary else scheme.onSurfaceVariant,
                 )
@@ -583,6 +607,14 @@ private fun ScheduledRow(
                 )
             }
             if (pending) {
+                IconButton(onClick = onEdit) {
+                    Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = "Edit scheduled message",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 TextButton(onClick = onCancel) { Text("Cancel") }
             } else {
                 IconButton(onClick = onRemove) {
@@ -596,6 +628,166 @@ private fun ScheduledRow(
             }
         }
     }
+}
+
+/** Edits a PENDING scheduled message: text, send time and recurrence. */
+@Composable
+private fun ScheduledEditDialog(
+    message: ScheduledMessage,
+    onDismiss: () -> Unit,
+    onSave: (String, Long, ScheduledRepeat) -> Unit,
+) {
+    var body by remember(message.id) { mutableStateOf(message.body) }
+    var repeat by remember(message.id) { mutableStateOf(message.repeat) }
+    val presets = remember(message.id) {
+        val now = System.currentTimeMillis()
+        fun atNext(hour: Int): Long {
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (cal.timeInMillis <= now + 5 * 60_000L) cal.add(Calendar.DAY_OF_YEAR, 1)
+            return cal.timeInMillis
+        }
+        listOf(
+            "In 30 minutes" to now + 30 * 60_000L,
+            "In 1 hour" to now + 60 * 60_000L,
+            "In 3 hours" to now + 3 * 60 * 60_000L,
+            "Tomorrow 9:00 AM" to atNext(9),
+            "Tomorrow 8:00 PM" to atNext(20),
+        )
+    }
+    // Keep the original time when it is still in the future; otherwise start at
+    // the first preset so the user cannot accidentally save a past time.
+    var selectedIndex by remember(message.id) {
+        mutableStateOf(presets.indexOfFirst { it.second == message.sendAtEpochMs }.takeIf { it >= 0 } ?: 0)
+    }
+    var error by remember(message.id) { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Edit scheduled message") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "To ${message.address}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = {
+                        body = it
+                        error = null
+                    },
+                    label = { Text("Message text") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Send at",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                presets.forEachIndexed { index, (label, at) ->
+                    val checked = index == selectedIndex
+                    Surface(
+                        onClick = {
+                            selectedIndex = index
+                            error = null
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (checked) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = checked, onClick = {
+                                selectedIndex = index
+                                error = null
+                            })
+                            Column {
+                                Text(label, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = formatScheduledAt(at),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "Repeat",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ScheduledRepeat.entries.forEach { option ->
+                        val checked = option == repeat
+                        Surface(
+                            onClick = { repeat = option },
+                            shape = RoundedCornerShape(50),
+                            color = if (checked) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            contentColor = if (checked) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                if (error != null) {
+                    Text(
+                        text = error.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val trimmed = body.trim()
+                    val at = presets[selectedIndex].second
+                    when {
+                        trimmed.isEmpty() -> error = "Message text can't be empty."
+                        at <= System.currentTimeMillis() -> error = "Choose a time in the future."
+                        else -> onSave(trimmed, at, repeat)
+                    }
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

@@ -259,7 +259,7 @@ private fun TelaMain(viewModel: TelaViewModel) {
                 ConversationScreen(
                     conversation = conversation,
                     onBack = viewModel::closeConversation,
-                    onSend = { text, attachment -> viewModel.sendMessage(text, attachment) },
+                    onSend = { text, attachments -> viewModel.sendMessage(text, attachments) },
                     onTrustSender = { viewModel.trustSender(conversation.id) },
                     onBlockSender = { viewModel.blockSender(conversation.id) },
                     draftPrefill = viewModel.pendingDraft,
@@ -290,12 +290,13 @@ private fun TelaMain(viewModel: TelaViewModel) {
                     onSaveContactDnd = { dnd -> viewModel.setContactDnd(conversation.address, dnd) },
                     templates = viewModel.templates,
                     scheduledCount = viewModel.pendingScheduledCountFor(conversation.address),
-                    onSchedule = { body, atEpochMs ->
+                    onSchedule = { body, atEpochMs, repeat ->
                         viewModel.scheduleMessage(
                             address = conversation.address,
                             body = body,
                             atEpochMs = atEpochMs,
                             subscriptionId = conversation.subscriptionId,
+                            repeat = repeat,
                         )
                     },
                     activeSims = runCatching {

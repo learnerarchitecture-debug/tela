@@ -9,6 +9,17 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0-alpha05" to """
+            Messaging, MMS and scheduling
+            - Send up to 10 photos in one MMS: pick several in the composer, review the photo strip and remove any before sending. Each photo is compressed on this phone to fit carrier limits; nothing is dropped silently.
+            - Scheduled messages can be edited before they go out: change the text, the send time or the repeat, from Settings -> Tela Flow -> Automation.
+            - Recurring scheduled sends: repeat a scheduled SMS daily or weekly. The next send is queued only after the previous one succeeds; a failed send is marked Failed and never retried.
+            - Scheduled sends are re-armed after a reboot or app update. Alarms stay best-effort: Doze can still delay them, and a send that came due while Tela was closed goes out when you next open the app.
+            - Group picture messages are labelled: an MMS with more than one participant shows "Group picture message" and lists participants in message details.
+            - MMS status stays honest: Sent or Failed only, never Delivered or Read, because carrier delivery reports are not available for MMS.
+            - Non-photo attachments are refused with a clear reason: audio, vCard and location MMS parts are not supported yet.
+            - Still planned, not shipped: incoming MMS retrieval from the carrier, on-device translation, duress PIN and contact notes.
+        """.trimIndent(),
         "3.1.0-alpha04" to """
             Security and privacy core
             - Vault key rotation: re-encrypt every stored value and every device-bound backup under a fresh Android Keystore key, in one safe step. If anything cannot be read, nothing changes.

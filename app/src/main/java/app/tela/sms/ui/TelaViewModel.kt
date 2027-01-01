@@ -108,6 +108,7 @@ import app.tela.sms.telephony.automation.FlowHistoryStore
 import app.tela.sms.telephony.automation.MessageTemplate
 import app.tela.sms.telephony.automation.RuleStore
 import app.tela.sms.telephony.automation.ScheduledMessage
+import app.tela.sms.telephony.automation.ScheduledRepeat
 import app.tela.sms.telephony.automation.ScheduledStatus
 import app.tela.sms.telephony.automation.ScheduledStore
 import app.tela.sms.telephony.automation.TemplateStore
@@ -1376,6 +1377,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         body: String,
         atEpochMs: Long,
         subscriptionId: Int = -1,
+        repeat: ScheduledRepeat = ScheduledRepeat.NONE,
     ): Boolean {
         val app = getApplication<Application>()
         val trimmedBody = body.trim()
@@ -1417,6 +1419,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             body = trimmedBody,
             sendAtEpochMs = atEpochMs,
             subscriptionId = resolvedSubscriptionId,
+            repeat = repeat,
         )
         scheduledMessages = (scheduledMessages + message).sortedBy { it.sendAtEpochMs }
         viewModelScope.launch {
@@ -1428,7 +1431,60 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrDefault(scheduledMessages)
             }
             scheduledMessages = stored.sortedBy { it.sendAtEpochMs }
-            actionNotice = "Scheduled for ${formatScheduledTime(atEpochMs)}."
+            actionNotice = if (repeat == ScheduledRepeat.NONE) {
+                "Scheduled for ${formatScheduledTime(atEpochMs)}."
+            } else {
+                "Scheduled for ${formatScheduledTime(atEpochMs)}, repeating ${repeat.label.lowercase()}."
+            }
+        }
+        return true
+    }
+
+    /**
+     * Edits a scheduled message that has not gone out yet: text, send time and
+     * recurrence. The old alarm is cancelled and a fresh one registered. Only
+     * PENDING messages can be edited; sent, failed and cancelled ones cannot.
+     */
+    fun editScheduled(
+        id: String,
+        newBody: String,
+        newTimeEpochMs: Long,
+        repeat: ScheduledRepeat,
+    ): Boolean {
+        val app = getApplication<Application>()
+        val existing = scheduledMessages.firstOrNull { it.id == id } ?: return false
+        if (existing.status != ScheduledStatus.PENDING) {
+            actionNotice = "Only scheduled messages that have not gone out can be edited."
+            return false
+        }
+        val trimmedBody = newBody.trim()
+        if (trimmedBody.isEmpty()) {
+            actionNotice = "Message is empty."
+            return false
+        }
+        if (newTimeEpochMs <= System.currentTimeMillis()) {
+            actionNotice = "Choose a time in the future."
+            return false
+        }
+        val edited = existing.copy(
+            body = trimmedBody,
+            sendAtEpochMs = newTimeEpochMs,
+            repeat = repeat,
+        )
+        scheduledMessages = scheduledMessages
+            .map { if (it.id == id) edited else it }
+            .sortedBy { it.sendAtEpochMs }
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.IO) {
+                runCatching {
+                    FlowAutomation.cancelScheduledAlarm(app, id)
+                    ScheduledStore.upsert(app, edited)
+                    FlowAutomation.scheduleMessageSend(app, edited)
+                    ScheduledStore.all(app)
+                }.getOrDefault(scheduledMessages)
+            }
+            scheduledMessages = stored.sortedBy { it.sendAtEpochMs }
+            actionNotice = "Scheduled message updated for ${formatScheduledTime(newTimeEpochMs)}."
         }
         return true
     }
@@ -1837,15 +1893,19 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Sends a real SMS through SmsManager, or an MMS when [attachment] is set (the
-     * photo is prepared and uploaded through Android's system MMS service). Returns
-     * false when the draft should stay in the composer (setup missing or blank);
-     * true once the message is queued.
+     * Sends a real SMS through SmsManager, or an MMS when [attachments] is set
+     * (each photo is prepared on this phone and uploaded through Android's system
+     * MMS service). Returns false when the draft should stay in the composer
+     * (setup missing, blank, or too many photos); true once the message is queued.
      */
-    fun sendMessage(text: String, attachment: MmsAttachmentPrep.Pick? = null): Boolean {
+    fun sendMessage(text: String, attachments: List<MmsAttachmentPrep.Pick> = emptyList()): Boolean {
         val id = activeConversationId ?: return false
         val trimmed = text.trim()
-        if (trimmed.isEmpty() && attachment == null) return false
+        if (trimmed.isEmpty() && attachments.isEmpty()) return false
+        MmsAttachmentPrep.rejectionForCount(attachments.size)?.let { reason ->
+            actionNotice = reason
+            return false
+        }
         val app = getApplication<Application>()
         if (!smsReady) {
             actionNotice = when {
@@ -1864,7 +1924,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         val now = System.currentTimeMillis()
-        val isMms = attachment != null
+        val isMms = attachments.isNotEmpty()
         val signedBody = runCatching { SmsSignature.apply(app, trimmed) }.getOrDefault(trimmed)
         val optimisticId = "pending-${nextMessageId++}"
         val optimistic = Message(
@@ -1889,7 +1949,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                         threadSubscriptionId = current.subscriptionId,
                         defaultSubscriptionId = TelephonyPermissions.defaultSmsSubscriptionId(app),
                     )
-                    if (attachment == null) {
+                    if (attachments.isEmpty()) {
                         TelephonyRepository.sendSms(
                             context = app,
                             address = current.address,
@@ -1898,12 +1958,12 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                             requestedSubscriptionId = subscriptionId,
                         )
                     } else {
-                        val prepared = MmsAttachmentPrep.prepare(app, attachment)
+                        val prepared = MmsAttachmentPrep.prepareAll(app, attachments)
                         TelephonyRepository.sendMms(
                             context = app,
                             address = current.address,
                             body = signedBody,
-                            attachments = listOf(prepared),
+                            attachments = prepared,
                             requestedSubscriptionId = subscriptionId,
                         )
                     }
@@ -1914,7 +1974,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 // An MMS row only appears once the carrier upload finishes and the
                 // system MMS service persists it; MmsStatusReceiver refreshes then.
                 // Refreshing now would drop the optimistic bubble too early.
-                if (attachment == null) TelephonyEvents.notifyChanged()
+                if (attachments.isEmpty()) TelephonyEvents.notifyChanged()
             }.onFailure { error ->
                 val fallback = if (isMms) "Could not send this MMS." else "Could not send this SMS."
                 val failedIndex = conversations.indexOfFirst { conversation ->

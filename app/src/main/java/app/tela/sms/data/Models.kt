@@ -64,6 +64,17 @@ data class Message(
     val participants: List<String> = emptyList(),
 ) {
     val hasAttachments: Boolean get() = attachments.isNotEmpty()
+
+    /**
+     * True when this MMS lists more than one distinct participant, i.e. a group
+     * picture message. Labeling only: Tela still routes by the thread's contact.
+     */
+    val isGroupMms: Boolean
+        get() = isMms && participants
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .size > 1
 }
 
 data class Conversation(

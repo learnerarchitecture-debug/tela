@@ -126,6 +126,73 @@ class MmsPduTest {
     }
 
     @Test
+    fun `composes multiple photo parts in pick order`() {
+        val first = ByteArray(3000) { (it % 241).toByte() }
+        val second = ByteArray(4200) { (it % 199).toByte() }
+        val base = request(attachment = first)
+        val parsed = WapPdu.parse(
+            MmsPdu.compose(
+                base.copy(
+                    parts = base.parts + MmsPart(
+                        contentType = "image/jpeg",
+                        data = second,
+                        name = "photo-2.jpg",
+                        contentId = "photo-2.jpg",
+                        contentLocation = "photo-2.jpg",
+                    ),
+                ),
+            ),
+        )
+        assertEquals(3, parsed.parts.size)
+        assertEquals("text/plain", parsed.parts[0].contentType)
+        assertArrayEquals(first, parsed.parts[1].data)
+        assertEquals("photo-2.jpg", parsed.parts[2].name)
+        assertArrayEquals(second, parsed.parts[2].data)
+    }
+
+    @Test
+    fun `the photo limit plus text stays inside the pdu cap`() {
+        // Every photo at 55 KB keeps the whole message comfortably under the
+        // 590 KB ceiling even with ten photos and a text part.
+        val parts = buildList {
+            add(
+                MmsPart(
+                    contentType = "text/plain",
+                    data = "Party this weekend".toByteArray(Charsets.UTF_8),
+                    name = "text.txt",
+                    contentId = "text.txt",
+                    contentLocation = "text.txt",
+                    charset = MmsPdu.CHARSET_UTF8,
+                ),
+            )
+            repeat(MmsAttachmentPrep.MAX_ATTACHMENTS) { index ->
+                add(
+                    MmsPart(
+                        contentType = "image/jpeg",
+                        data = ByteArray(55 * 1024) { (it % 251).toByte() },
+                        name = "photo-$index.jpg",
+                        contentId = "photo-$index.jpg",
+                        contentLocation = "photo-$index.jpg",
+                    ),
+                )
+            }
+        }
+        val pdu = MmsPdu.compose(
+            MmsSendRequest(
+                transactionId = "multi123",
+                to = listOf("+919876543210"),
+                from = null,
+                subject = null,
+                dateSeconds = 1_700_000_000L,
+                parts = parts,
+            ),
+        )
+        assertTrue(pdu.size < MmsPdu.MAX_PDU_BYTES)
+        val parsed = WapPdu.parse(pdu)
+        assertEquals(1 + MmsAttachmentPrep.MAX_ATTACHMENTS, parsed.parts.size)
+    }
+
+    @Test
     fun `composes long part names using the length-quote value length`() {
         val longName = "a-very-long-file-name-that-exceeds-thirty-octets.jpg"
         val parsed = WapPdu.parse(

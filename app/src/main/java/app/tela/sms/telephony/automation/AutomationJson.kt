@@ -59,7 +59,8 @@ object AutomationJson {
                     .put("body", message.body)
                     .put("sendAtEpochMs", message.sendAtEpochMs)
                     .put("subscriptionId", message.subscriptionId)
-                    .put("status", message.status.name),
+                    .put("status", message.status.name)
+                    .put("repeat", message.repeat.name),
             )
         }
         return array.toString()
@@ -80,6 +81,10 @@ object AutomationJson {
                     val status = runCatching {
                         ScheduledStatus.valueOf(obj.optString("status", ScheduledStatus.PENDING.name))
                     }.getOrDefault(ScheduledStatus.PENDING)
+                    // Older builds never wrote "repeat"; missing or unknown values stay NONE.
+                    val repeat = runCatching {
+                        ScheduledRepeat.valueOf(obj.optString("repeat", ScheduledRepeat.NONE.name))
+                    }.getOrDefault(ScheduledRepeat.NONE)
                     add(
                         ScheduledMessage(
                             id = id,
@@ -88,6 +93,7 @@ object AutomationJson {
                             sendAtEpochMs = sendAt,
                             subscriptionId = obj.optInt("subscriptionId", -1),
                             status = status,
+                            repeat = repeat,
                         ),
                     )
                 }

@@ -235,6 +235,42 @@ class AutomationJsonTest {
     }
 
     @Test
+    fun scheduledRepeatRoundTripsAndFallsBackForOlderRows() {
+        val messages = listOf(
+            ScheduledMessage(
+                id = "s1",
+                address = "1",
+                body = "b",
+                sendAtEpochMs = 5L,
+                repeat = ScheduledRepeat.DAILY,
+            ),
+            ScheduledMessage(
+                id = "s2",
+                address = "1",
+                body = "b",
+                sendAtEpochMs = 5L,
+                repeat = ScheduledRepeat.WEEKLY,
+            ),
+        )
+        val decoded = AutomationJson.decodeScheduled(AutomationJson.encodeScheduled(messages))
+        assertEquals(messages, decoded)
+
+        // Rows written by older builds have no "repeat" field at all.
+        val legacy =
+            """[{"id":"s3","address":"1","body":"b","sendAtEpochMs":5,"status":"PENDING"}]"""
+        val legacyCleaned = AutomationJson.decodeScheduled(legacy)
+        assertEquals(1, legacyCleaned.size)
+        assertEquals(ScheduledRepeat.NONE, legacyCleaned[0].repeat)
+
+        // Unknown recurrence values degrade to NONE instead of dropping the row.
+        val unknown =
+            """[{"id":"s4","address":"1","body":"b","sendAtEpochMs":5,"repeat":"HOURLY"}]"""
+        val unknownCleaned = AutomationJson.decodeScheduled(unknown)
+        assertEquals(1, unknownCleaned.size)
+        assertEquals(ScheduledRepeat.NONE, unknownCleaned[0].repeat)
+    }
+
+    @Test
     fun contactDndRoundTripAndClampHours() {
         val map = mapOf(
             "9876543210" to ContactDnd("9876543210", startHour = 22, endHour = 7, enabled = true),

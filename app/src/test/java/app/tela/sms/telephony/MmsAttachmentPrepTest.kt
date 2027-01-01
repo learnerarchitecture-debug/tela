@@ -2,10 +2,23 @@ package app.tela.sms.telephony
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MmsAttachmentPrepTest {
+
+    @Test
+    fun rejectionForCountOnlyRefusesAboveThePhotoLimit() {
+        assertNull(MmsAttachmentPrep.rejectionForCount(0))
+        assertNull(MmsAttachmentPrep.rejectionForCount(1))
+        assertNull(MmsAttachmentPrep.rejectionForCount(MmsAttachmentPrep.MAX_ATTACHMENTS))
+        val reason = MmsAttachmentPrep.rejectionForCount(MmsAttachmentPrep.MAX_ATTACHMENTS + 1)
+        assertTrue("a plain-English reason is required", !reason.isNullOrBlank())
+        assertTrue(
+            reason!!.contains(MmsAttachmentPrep.MAX_ATTACHMENTS.toString()),
+        )
+    }
 
     @Test
     fun `normalizeContentType maps common aliases and cases`() {

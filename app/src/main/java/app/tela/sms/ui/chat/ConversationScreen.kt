@@ -163,6 +163,7 @@ import app.tela.sms.telephony.SimInfo
 import app.tela.sms.telephony.TelephonyFormatting
 import app.tela.sms.telephony.automation.ContactDnd
 import app.tela.sms.telephony.automation.MessageTemplate
+import app.tela.sms.telephony.automation.ScheduledRepeat
 import app.tela.sms.ui.components.CategoryBadge
 import app.tela.sms.ui.components.FraudReportDialog
 import app.tela.sms.ui.components.TelaAvatar
@@ -183,7 +184,7 @@ import java.util.Locale
 fun ConversationScreen(
     conversation: Conversation,
     onBack: () -> Unit,
-    onSend: (String, MmsAttachmentPrep.Pick?) -> Boolean,
+    onSend: (String, List<MmsAttachmentPrep.Pick>) -> Boolean,
     onTrustSender: () -> Unit,
     onBlockSender: () -> Unit,
     draftPrefill: String? = null,
@@ -210,7 +211,7 @@ fun ConversationScreen(
     onSaveContactDnd: (ContactDnd?) -> Unit = {},
     templates: List<MessageTemplate> = emptyList(),
     scheduledCount: Int = 0,
-    onSchedule: (String, Long) -> Boolean = { _, _ -> false },
+    onSchedule: (String, Long, ScheduledRepeat) -> Boolean = { _, _, _ -> false },
     activeSims: List<SimInfo> = emptyList(),
     contactSim: Int? = null,
     isTrustedSender: Boolean = false,
@@ -253,29 +254,36 @@ fun ConversationScreen(
     var showQuickReplies by remember { mutableStateOf(false) }
     var showDetailsFor by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var pendingOutgoingAttachment by remember { mutableStateOf<MmsAttachmentPrep.Pick?>(null) }
+    var pendingOutgoingAttachments by remember { mutableStateOf<List<MmsAttachmentPrep.Pick>>(emptyList()) }
     var viewerPhoto by remember { mutableStateOf<MessageAttachment?>(null) }
 
     BackHandler {
         if (selectedIds.isNotEmpty()) selectedIds = emptySet() else onBack()
     }
 
-    // Photo picker for MMS attachments: the modern photo picker when the device
-    // has one, otherwise the standard image document picker.
+    // Photo picker for MMS attachments: the modern multi-select photo picker when
+    // the device has one, otherwise the standard image document picker (one photo
+    // at a time; picks accumulate up to the MMS photo limit).
     val photoPickerAvailable = remember(context) {
         runCatching {
             ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)
         }.getOrDefault(false)
     }
     val visualMediaPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) pendingOutgoingAttachment = attachmentPickFrom(context, uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MmsAttachmentPrep.MAX_ATTACHMENTS),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            pendingOutgoingAttachments = uris.map { attachmentPickFrom(context, it) }
+        }
     }
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
-        if (uri != null) pendingOutgoingAttachment = attachmentPickFrom(context, uri)
+        if (uri != null) {
+            val pick = attachmentPickFrom(context, uri)
+            pendingOutgoingAttachments = (pendingOutgoingAttachments + pick)
+                .take(MmsAttachmentPrep.MAX_ATTACHMENTS)
+        }
     }
     val openAttachmentPicker: () -> Unit = {
         if (photoPickerAvailable) {
@@ -454,16 +462,20 @@ fun ConversationScreen(
                             conversation = conversation,
                             draft = draft,
                             onDraftChange = { draft = it },
-                            attachment = pendingOutgoingAttachment,
-                            onRemoveAttachment = { pendingOutgoingAttachment = null },
+                            attachments = pendingOutgoingAttachments,
+                            onRemoveAttachment = { index ->
+                                pendingOutgoingAttachments = pendingOutgoingAttachments
+                                    .toMutableList()
+                                    .also { if (index in it.indices) it.removeAt(index) }
+                            },
                             onSend = {
                                 val trimmed = draft.trim()
-                                val attachment = pendingOutgoingAttachment
-                                if ((trimmed.isNotEmpty() || attachment != null) &&
-                                    onSend(trimmed, attachment)
+                                val attachments = pendingOutgoingAttachments
+                                if ((trimmed.isNotEmpty() || attachments.isNotEmpty()) &&
+                                    onSend(trimmed, attachments)
                                 ) {
                                     draft = ""
-                                    pendingOutgoingAttachment = null
+                                    pendingOutgoingAttachments = emptyList()
                                 }
                             },
                             onAttach = openAttachmentPicker,
@@ -577,10 +589,10 @@ fun ConversationScreen(
     if (showSchedule) {
         ScheduleDialog(
             onDismiss = { showSchedule = false },
-            onSchedule = { atEpochMs ->
+            onSchedule = { atEpochMs, repeat ->
                 val body = draft.trim()
                 showSchedule = false
-                if (body.isNotEmpty() && onSchedule(body, atEpochMs)) {
+                if (body.isNotEmpty() && onSchedule(body, atEpochMs, repeat)) {
                     draft = ""
                 }
             },
@@ -957,6 +969,22 @@ private fun MessageDetailsDialog(
                         } else {
                             "No attachments listed"
                         },
+                    )
+                }
+                if (message.isGroupMms) {
+                    DetailRow("Type", "Group picture message")
+                }
+                if (message.isMms && message.participants.isNotEmpty()) {
+                    DetailRow(
+                        "Participants",
+                        message.participants.distinct().joinToString(", "),
+                    )
+                }
+                if (message.isMms) {
+                    DetailRow(
+                        "Delivery status",
+                        "Carrier-dependent for MMS: shown as Sent or Failed only. " +
+                            "Tela never shows Delivered or Read for picture messages.",
                     )
                 }
                 DetailRow("Status", statusText)
@@ -2177,6 +2205,14 @@ private fun MessageBubble(
                         modifier = Modifier.align(Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (message.isGroupMms) {
+                            Text(
+                                text = "Group picture message",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor.copy(alpha = 0.72f),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         if (isStarred) {
                             Icon(
                                 imageVector = Icons.Rounded.Star,
@@ -2542,8 +2578,8 @@ private fun MessageComposer(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onAttach: () -> Unit,
-    attachment: MmsAttachmentPrep.Pick? = null,
-    onRemoveAttachment: () -> Unit = {},
+    attachments: List<MmsAttachmentPrep.Pick> = emptyList(),
+    onRemoveAttachment: (Int) -> Unit = {},
     scheduledCount: Int = 0,
     quickReplies: List<QuickReply> = emptyList(),
     onOpenTemplates: () -> Unit = {},
@@ -2551,7 +2587,7 @@ private fun MessageComposer(
     onOpenQuickReplies: () -> Unit = {},
 ) {
     val smsInfo = remember(draft) { SmsEncoder.analyze(draft) }
-    val isMms = attachment != null
+    val isMms = attachments.isNotEmpty()
     var showEmojiRow by rememberSaveable { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -2559,9 +2595,9 @@ private fun MessageComposer(
     ) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-            attachment?.let { pick ->
-                PendingAttachmentChip(
-                    pick = pick,
+            if (attachments.isNotEmpty()) {
+                PendingAttachmentStrip(
+                    attachments = attachments,
                     onRemove = onRemoveAttachment,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2739,7 +2775,8 @@ private fun MessageComposer(
                     horizontalArrangement = Arrangement.End,
                 ) {
                     Text(
-                        text = "MMS with photo • compressed on this phone to fit carrier limits",
+                        text = "MMS with ${attachments.size} photo${if (attachments.size == 1) "" else "s"} " +
+                            "• compressed on this phone to fit carrier limits",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2808,22 +2845,14 @@ private fun attachmentPickFrom(
     )
 }
 
-/** Small preview of the photo queued for an MMS, with a remove button. */
+/** Horizontally scrolling strip of the photos queued for one MMS, each removable. */
 @Composable
-private fun PendingAttachmentChip(
-    pick: MmsAttachmentPrep.Pick,
-    onRemove: () -> Unit,
+private fun PendingAttachmentStrip(
+    attachments: List<MmsAttachmentPrep.Pick>,
+    onRemove: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    var bitmap by remember(pick.uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(pick.uri) {
-        bitmap = null
-        bitmap = withContext(Dispatchers.IO) {
-            MmsAttachmentPrep.loadPreview(context.applicationContext, pick)
-        }
-    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
@@ -2835,32 +2864,26 @@ private fun PendingAttachmentChip(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val image = bitmap
-            if (image != null) {
-                Image(
-                    bitmap = image.asImageBitmap(),
-                    contentDescription = "Attached photo preview",
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp)),
-                    contentScale = ContentScale.Crop,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.AttachFile,
-                    contentDescription = "Attached photo",
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
-                )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                attachments.forEachIndexed { index, pick ->
+                    PendingAttachmentThumb(
+                        pick = pick,
+                        onRemove = { onRemove(index) },
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column {
                 Text(
-                    text = pick.displayName?.takeIf { it.isNotBlank() } ?: "Photo",
+                    text = "${attachments.size} photo${if (attachments.size == 1) "" else "s"}",
                     style = MaterialTheme.typography.labelLarge,
                     color = scheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "MMS attachment",
@@ -2869,14 +2892,71 @@ private fun PendingAttachmentChip(
                     maxLines = 1,
                 )
             }
-            IconButton(onClick = onRemove) {
+        }
+    }
+}
+
+/** One queued photo: a small preview with a remove badge. */
+@Composable
+private fun PendingAttachmentThumb(
+    pick: MmsAttachmentPrep.Pick,
+    onRemove: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var bitmap by remember(pick.uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(pick.uri) {
+        bitmap = null
+        bitmap = withContext(Dispatchers.IO) {
+            MmsAttachmentPrep.loadPreview(context.applicationContext, pick)
+        }
+    }
+    Box(
+        modifier = Modifier.size(56.dp),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(12.dp)),
+            shape = RoundedCornerShape(12.dp),
+            color = scheme.surfaceVariant,
+            contentColor = scheme.onSurfaceVariant,
+        ) {
+            val image = bitmap
+            if (image != null) {
+                Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = "Attached photo preview",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Remove photo",
+                    imageVector = Icons.Rounded.AttachFile,
+                    contentDescription = "Attached photo",
                     tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .size(24.dp),
                 )
             }
+        }
+        Surface(
+            onClick = onRemove,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(2.dp),
+            shape = CircleShape,
+            color = scheme.scrim.copy(alpha = 0.62f),
+            contentColor = scheme.surface,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Remove photo",
+                modifier = Modifier
+                    .padding(3.dp)
+                    .size(13.dp),
+            )
         }
     }
 }
@@ -2940,7 +3020,7 @@ private fun formatScheduleTime(epochMs: Long): String =
 @Composable
 private fun ScheduleDialog(
     onDismiss: () -> Unit,
-    onSchedule: (Long) -> Unit,
+    onSchedule: (Long, ScheduledRepeat) -> Unit,
 ) {
     val presets = remember {
         val now = System.currentTimeMillis()
@@ -2963,14 +3043,20 @@ private fun ScheduleDialog(
         )
     }
     var selectedIndex by remember { mutableStateOf(0) }
+    var repeat by remember { mutableStateOf(ScheduledRepeat.NONE) }
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
         title = { Text("Send later") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = "Tela Flow sends this SMS at the chosen time. Alarms are best-effort: Doze or a reboot can delay it, and Tela sends it on next open if it was missed.",
+                    text = "Tela Flow sends this SMS at the chosen time. Alarms are best-effort: Doze can delay them, and Tela re-arms pending sends after a reboot and sends a missed one on next open.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -3003,10 +3089,57 @@ private fun ScheduleDialog(
                         }
                     }
                 }
+                Text(
+                    text = "Repeat",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ScheduledRepeat.entries.forEach { option ->
+                        val checked = option == repeat
+                        Surface(
+                            onClick = { repeat = option },
+                            shape = RoundedCornerShape(50),
+                            color = if (checked) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            contentColor = if (checked) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                if (repeat != ScheduledRepeat.NONE) {
+                    Text(
+                        text = "The next send is queued at the same time each " +
+                            (if (repeat == ScheduledRepeat.DAILY) "day" else "week"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "A send that fails is marked Failed and is not retried; " +
+                            "repeating only continues after a successful send.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSchedule(presets[selectedIndex].second) }) { Text("Schedule") }
+            TextButton(onClick = { onSchedule(presets[selectedIndex].second, repeat) }) {
+                Text("Schedule")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

@@ -14,10 +14,17 @@
 > rotation, lock-on-minimize and lock-on-notification-open timing, per-category and
 > per-conversation notification preview masking, a Ledger privacy lock, re-auth for
 > sensitive actions, clipboard lifecycle controls, a panic lock notification action,
-> a count-only failed-unlock log and an expanded Security health dashboard. The rest
-> of section 2 (two-pane, settings search/reorg, customisable inbox, empty-state/
-> onboarding refresh, accent theming, motion), the section 3 duress PIN, and the
-> remaining sections are still planned, not started. This is the next minor after `3.0.x`. It picks up
+> a count-only failed-unlock log and an expanded Security health dashboard.
+> `3.1.0-alpha05` ships section 5, **Messaging, MMS and scheduling**: multi-photo
+> MMS (up to 10 photos, each compressed on this phone), editable scheduled sends
+> with daily/weekly recurrence, reboot re-arm for scheduled sends, group
+> picture-message labelling and an honest MMS status pass. Within section 5,
+> incoming MMS retrieval (the platform does not hand incoming MMS content to
+> third-party default SMS apps), audio/vCard/location attachment types,
+> contact-card notes and guided 1909/1930 reporting links remain planned. The
+> rest of section 2 (two-pane, settings search/reorg, customisable inbox,
+> empty-state/onboarding refresh, accent theming, motion), the section 3 duress
+> PIN, and sections 6-8 are still planned, not started. This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update
 > flow, a fresher UI, deeper security and powerful "select to delete" — into a concrete

@@ -27,6 +27,13 @@ object MmsAttachmentPrep {
      */
     const val MAX_ATTACHMENT_BYTES = 280 * 1024
 
+    /**
+     * Photo ceiling per MMS. The combined message must also fit inside
+     * [MmsPdu.MAX_PDU_BYTES]; oversized combinations fail with a plain-English
+     * reason instead of silently dropping photos.
+     */
+    const val MAX_ATTACHMENTS = 10
+
     /** Refuse to decode anything larger than this; it is never a sendable photo. */
     private const val HARD_SOURCE_BYTES = 20L * 1024 * 1024
 
@@ -88,11 +95,24 @@ object MmsAttachmentPrep {
      * Reads [Pick] and returns sendable bytes. Throws [IllegalArgumentException]
      * with a plain-English reason when the photo cannot be sent.
      */
+    /**
+     * Prepares every picked photo for one MMS. Throws [IllegalArgumentException]
+     * with a plain-English reason when there are too many photos or any single
+     * photo cannot be sent; no photo is ever dropped silently.
+     */
+    fun prepareAll(context: Context, picks: List<Pick>): List<Prepared> {
+        rejectionForCount(picks.size)?.let { throw IllegalArgumentException(it) }
+        return picks.map { prepare(context, it) }
+    }
+
     fun prepare(context: Context, pick: Pick): Prepared {
         val app = context.applicationContext
         val declaredType = normalizeContentType(pick.mimeType, pick.displayName)
         if (!declaredType.startsWith("image/")) {
-            throw IllegalArgumentException("Tela can send photos in MMS for now.")
+            throw IllegalArgumentException(
+                "Tela can send photos in MMS for now. Audio, vCard and location " +
+                    "attachments are not supported yet.",
+            )
         }
         val sourceSize = pick.sizeBytes ?: querySize(app, pick.uri)
         if (sourceSize != null && sourceSize > HARD_SOURCE_BYTES) {
@@ -136,6 +156,18 @@ object MmsAttachmentPrep {
     }
 
     // ---- Pure helpers (unit tested without a device) ----
+
+    /**
+     * Plain-English reason when [count] photos cannot ride in one MMS, or null
+     * when the count is fine. The combined size cap is checked later by
+     * [MmsPdu.compose], which reports its own reason.
+     */
+    fun rejectionForCount(count: Int): String? = when {
+        count > MAX_ATTACHMENTS ->
+            "Tela can send up to $MAX_ATTACHMENTS photos in one MMS. " +
+                "Remove ${count - MAX_ATTACHMENTS} and try again."
+        else -> null
+    }
 
     /** Best-effort MIME type: declared type first, then the file extension. */
     fun normalizeContentType(mimeType: String?, fileName: String?): String {

@@ -8,18 +8,22 @@ import app.tela.sms.data.ShieldSensitivity
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.telephony.automation.FlowActionReceiver
 import app.tela.sms.telephony.automation.ScheduledMessage
+import app.tela.sms.telephony.automation.ScheduledRecurrence
+import app.tela.sms.telephony.automation.ScheduledRepeat
 import app.tela.sms.telephony.automation.ScheduledStatus
 import app.tela.sms.telephony.automation.ScheduledStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /**
  * Tela Flow background automation: OTP cleanup, scheduled send, auto-clean and the
- * daily digest. Alarms are inexact (no special exact-alarm permission) and may be
- * reset by a reboot; Tela re-runs pending opportunities whenever the app opens, so
- * work can be late but is not lost while the app stays installed.
+ * daily digest. Alarms are inexact (no special exact-alarm permission) and Doze can
+ * delay them; [BootReceiver] re-arms pending scheduled sends after a reboot or app
+ * update, and Tela re-runs pending opportunities whenever the app opens, so work
+ * can be late but is not lost while the app stays installed.
  */
 object FlowAutomation {
 
@@ -95,6 +99,18 @@ object FlowAutomation {
         runCatching { manager.cancel(scheduledPendingIntent(app, id)) }
     }
 
+    /**
+     * Re-arms the alarm of every PENDING scheduled message. Called after a reboot
+     * or app update, when Android has cleared the previous alarms. Messages whose
+     * time already passed stay PENDING and go out on the next app open.
+     */
+    fun rearmPendingAlarms(context: Context): Int = runCatching {
+        val app = context.applicationContext
+        val pending = ScheduledStore.pending(app)
+        pending.forEach { scheduleMessageSend(app, it) }
+        pending.size
+    }.getOrDefault(0)
+
     private fun scheduledPendingIntent(app: Context, id: String): PendingIntent {
         val intent = Intent(app, FlowActionReceiver::class.java).apply {
             action = FlowActionReceiver.ACTION_FLOW_TICK
@@ -133,9 +149,31 @@ object FlowAutomation {
                     requestedSubscriptionId = message.subscriptionId,
                 )
             }.isSuccess
-            ScheduledStore.updateStatus(app, id, if (sent) ScheduledStatus.SENT else ScheduledStatus.FAILED)
-            TelephonyEvents.notifyChanged()
+            recordSendOutcome(app, message, sent)
         }
+    }
+
+    /**
+     * Marks the message SENT or FAILED, and for a repeating message whose send
+     * succeeded, queues the next occurrence as a fresh PENDING record with its own
+     * alarm. A failed send is never retried automatically.
+     */
+    private fun recordSendOutcome(context: Context, message: ScheduledMessage, sent: Boolean) {
+        val app = context.applicationContext
+        if (sent && message.repeat != ScheduledRepeat.NONE) {
+            val nextAt = ScheduledRecurrence.nextSendAfter(message, System.currentTimeMillis())
+            if (nextAt != null) {
+                val next = message.copy(
+                    id = UUID.randomUUID().toString(),
+                    sendAtEpochMs = nextAt,
+                    status = ScheduledStatus.PENDING,
+                )
+                ScheduledStore.upsert(app, next)
+                scheduleMessageSend(app, next)
+            }
+        }
+        ScheduledStore.updateStatus(app, message.id, if (sent) ScheduledStatus.SENT else ScheduledStatus.FAILED)
+        TelephonyEvents.notifyChanged()
     }
 
     /**
@@ -163,11 +201,7 @@ object FlowAutomation {
                         requestedSubscriptionId = message.subscriptionId,
                     )
                 }.isSuccess
-                ScheduledStore.updateStatus(
-                    app,
-                    message.id,
-                    if (sent) ScheduledStatus.SENT else ScheduledStatus.FAILED,
-                )
+                recordSendOutcome(app, message, sent)
                 delivered++
             } else {
                 scheduleMessageSend(app, message)

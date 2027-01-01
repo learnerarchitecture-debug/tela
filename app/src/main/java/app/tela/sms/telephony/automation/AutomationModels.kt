@@ -9,6 +9,20 @@ data class MessageTemplate(
 
 enum class ScheduledStatus { PENDING, SENT, FAILED, CANCELLED }
 
+/** How often a scheduled message repeats after a successful send. */
+enum class ScheduledRepeat {
+    NONE,
+    DAILY,
+    WEEKLY;
+
+    val label: String
+        get() = when (this) {
+            NONE -> "Does not repeat"
+            DAILY -> "Daily"
+            WEEKLY -> "Weekly"
+        }
+}
+
 /** A message the user asked Tela Flow to send later. */
 data class ScheduledMessage(
     val id: String,
@@ -17,6 +31,8 @@ data class ScheduledMessage(
     val sendAtEpochMs: Long,
     val subscriptionId: Int = -1,
     val status: ScheduledStatus = ScheduledStatus.PENDING,
+    /** Recurrence after a successful send; the next occurrence is queued only then. */
+    val repeat: ScheduledRepeat = ScheduledRepeat.NONE,
 )
 
 /** Per-contact Do Not Disturb window. [addressKey] is SenderOverrides.normalizeKey(address). */

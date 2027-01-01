@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Re-arm scheduled-send alarms after a reboot or app update. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 11+ package visibility: find carrier/OEM MMS services so a staged
          MMS PDU can be granted read access to whichever package uploads it. -->
     <queries>
@@ -118,6 +120,16 @@
         <receiver
             android:name=".telephony.automation.FlowActionReceiver"
             android:exported="false" />
+
+        <!-- Re-arms scheduled-send alarms after a reboot or app update; never sends. -->
+        <receiver
+            android:name=".telephony.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Message reminders: inexact local alarm + Done/Snooze notification actions. -->
         <receiver

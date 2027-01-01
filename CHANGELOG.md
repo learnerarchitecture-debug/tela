@@ -4,6 +4,60 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0-alpha05] - 2027-01-01
+
+Messaging, MMS and scheduling: multi-photo MMS with an on-device compress-to-fit
+pipeline, editable scheduled sends with daily/weekly recurrence, reboot re-arm for
+scheduled sends, group picture-message labelling and an honest MMS status pass.
+Real on-device SMS is unchanged. Everything runs on the phone; 0 sent to cloud by
+Tela.
+
+### Added
+
+- **Multi-photo MMS.** Up to 10 photos per picture message: multi-select photo
+  picker where available, a composer photo strip with a remove badge per photo,
+  per-photo compression on this phone and a plain-English failure when the
+  combination cannot fit the phone network's MMS ceiling. No photo is ever
+  dropped silently.
+- **Editable scheduled messages.** Pending scheduled messages can be edited from
+  Settings > Tela Flow > Automation - text, send time and repeat - with the old
+  alarm cancelled and a fresh one registered in the same step.
+- **Recurring scheduled sends.** Daily or weekly repeats: the next occurrence is
+  queued at the same wall-clock time only after the current send succeeds; a
+  failed send is marked Failed and never retried; missed past occurrences are
+  never fired retroactively.
+- **Reboot re-arm.** A boot receiver re-registers pending scheduled-send alarms
+  after a reboot or app update. It never sends; a send that came due while the
+  phone was off goes out the next time Tela is opened.
+- **Group picture-message labelling.** MMS with more than one distinct
+  participant is labelled "Group picture message" and message details list the
+  participants. Labeling only; per-contact SIM stays the routing rule.
+- **Tests.** Recurrence math, scheduled JSON backward compatibility for the new
+  repeat field, the multi-photo count cap, multi-part PDU composition and group
+  MMS detection; 361 total unit tests pass.
+
+### Changed
+
+- MMS status honesty pass: message details state that MMS delivery status is
+  carrier-dependent and shown as Sent or Failed only - never Delivered or Read.
+- Non-photo attachments are refused with a clearer reason (audio, vCard and
+  location MMS parts are not supported yet).
+- Scheduled-send notes describe the real behaviour: inexact alarms, reboot
+  re-arm, catch-up on next open, no automatic retry of failed sends.
+- `versionCode` 23 -> 24, `versionName` `3.1.0-alpha04` -> `3.1.0-alpha05`.
+
+### Honest limits
+
+- Incoming MMS retrieval is not shipped: Android does not hand incoming MMS
+  content to third-party default SMS apps (only a retrieve URL), and a WSP
+  retrieval stack cannot be verified here. An honest notification is posted;
+  provider-stored MMS already on the phone displays.
+- Scheduled sends remain SMS-only; alarms stay best-effort under Doze.
+- Real-carrier MMS end-to-end behaviour is unverified in this environment (no
+  attached device); PDU composition is unit tested against the WAP layout rules.
+- Contact-card notes, guided 1909/1930 reporting links, on-device translation,
+  duress PIN and Wear OS remain planned.
+
 ## [3.1.0-alpha04] - 2027-01-01
 
 Security and privacy core (Tela Vault): secure key rotation, app-lock timing
