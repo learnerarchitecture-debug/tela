@@ -20,8 +20,10 @@
 > with daily/weekly recurrence, reboot re-arm for scheduled sends, group
 > picture-message labelling and an honest MMS status pass. Within section 5,
 > incoming MMS retrieval (the platform does not hand incoming MMS content to
-> third-party default SMS apps), audio/vCard/location attachment types,
-> contact-card notes and guided 1909/1930 reporting links remain planned.
+> third-party default SMS apps), audio/vCard/location attachment types and
+> contact-card notes remain planned. Correction: the guided 1909/1930
+> reporting links already shipped in v2.0.0-alpha07; earlier 3.1 notes
+> mislabelled them as planned.
 > `3.1.0-alpha06` ships the notifications, platform and accessibility
 > increment: split OTP/transaction notification channels with independent
 > Android controls, an Archive notification action, launcher shortcuts for New
@@ -33,10 +35,14 @@
 > (category overrides and "not a transaction" fixes with undo); the offline
 > blocklist, spoofing signals, recurring detection, bills and refunds already
 > shipped in earlier increments and are unchanged. Per-category Shield
-> sensitivity tuning remains planned. The rest of section 2 (two-pane,
-> settings search/reorg, customisable inbox, empty-state/onboarding refresh,
-> accent theming, iconography polish), the section 3 duress PIN, and section 8
-> are still planned, not started.
+> sensitivity tuning remains planned. `3.1.0-alpha08` starts the India-first
+> increment: bundled regional reply samples (Hindi, Marathi, Tamil, Telugu,
+> Bengali, Gujarati, Kannada) importable into Templates, and an opt-in
+> national-holiday quiet mode for the three fixed national holidays.
+> The rest of section 2 (two-pane, settings search/reorg, customisable inbox,
+> empty-state/onboarding refresh, accent theming, iconography polish), the
+> section 3 duress PIN, and section 8's full UI localisation and on-device
+> translation are still planned, not started.
 > This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update

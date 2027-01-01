@@ -58,6 +58,7 @@ import app.tela.sms.telephony.automation.RuleTrigger
 import app.tela.sms.telephony.automation.ScheduledMessage
 import app.tela.sms.telephony.automation.ScheduledRepeat
 import app.tela.sms.telephony.automation.ScheduledStatus
+import app.tela.sms.telephony.automation.TemplateSamples
 import app.tela.sms.ui.TelaViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -75,6 +76,7 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
     var editingRule by remember { mutableStateOf<AutomationRule?>(null) }
     var showNewRule by remember { mutableStateOf(false) }
     var editingScheduled by remember { mutableStateOf<ScheduledMessage?>(null) }
+    var showSamplePicker by remember { mutableStateOf(false) }
 
     Column {
         SettingsSectionTitle("Automation")
@@ -99,6 +101,9 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(2.dp))
                     Text("Add")
+                }
+                TextButton(onClick = { showSamplePicker = true }) {
+                    Text("Samples")
                 }
             }
             if (viewModel.templates.isEmpty()) {
@@ -492,6 +497,71 @@ internal fun AutomationSection(viewModel: TelaViewModel) {
             },
         )
     }
+
+    if (showSamplePicker) {
+        TemplateSamplesDialog(
+            onDismiss = { showSamplePicker = false },
+            onAdd = { language ->
+                viewModel.addTemplateSamples(language)
+                showSamplePicker = false
+            },
+        )
+    }
+}
+
+/** Bundled Indian-language reply samples, imported into Templates on demand. */
+@Composable
+private fun TemplateSamplesDialog(
+    onDismiss: () -> Unit,
+    onAdd: (String?) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Regional reply samples") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Ready-made replies in Indian languages, bundled on this phone. " +
+                        "They are added to Templates, where you can edit or delete them. " +
+                        "Nothing is sent until you send it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                TemplateSamples.languages.forEach { language ->
+                    val count = TemplateSamples.forLanguage(language).size
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = language,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = "$count samples",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { onAdd(language) }) { Text("Add") }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(null) }) { Text("Add all languages") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 @Composable

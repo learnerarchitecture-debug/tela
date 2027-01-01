@@ -9,6 +9,13 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0-alpha08" to """
+            India-first: regional replies and national holiday mode
+            - Regional reply samples: ready-made replies in Hindi, Marathi, Tamil, Telugu, Bengali, Gujarati and Kannada ship inside the app. Add one language or all of them into Templates from Settings > Tela Flow > Automation > Templates > Samples, then edit them like any template. Nothing is sent until you send it.
+            - National holiday mode (opt-in): silence all message notifications on India's fixed national holidays - Republic Day (26 Jan), Independence Day (15 Aug) and Gandhi Jayanti (2 Oct). Trusted senders still alert and SMS are always saved. Only fixed-date national holidays are used; movable festivals are never guessed.
+            - Roadmap correction: the guided reporting links (SMS to 1909 Chakshu, call 1930, cybercrime.gov.in) already shipped back in v2.0.0-alpha07; earlier 3.1 notes wrongly listed them as planned.
+            - Still planned, not shipped: full UI localisation into regional languages, incoming MMS retrieval, on-device translation, duress PIN, contact-card notes and notification grouping.
+        """.trimIndent(),
         "3.1.0-alpha07" to """
             Shield and Ledger incremental
             - Spending trends: month-by-month money in and out from parsed SMS, with the change versus last month and a three-month average. On-device only.

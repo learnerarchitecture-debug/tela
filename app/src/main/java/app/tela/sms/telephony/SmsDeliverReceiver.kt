@@ -153,6 +153,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (quietEnabled && !trusted && QuietHours.isQuiet(hour, quietStart, quietEnd)) return
 
+        // Opt-in national holiday mode: silence all notifications on India's
+        // fixed-date national holidays. Trusted senders still alert and the
+        // SMS is always saved to the inbox.
+        val holidayQuiet = prefs.safeBoolean(TelaPrefs.KEY_QUIET_HOLIDAYS_ENABLED, false)
+        if (holidayQuiet && !trusted && IndiaHolidays.isNationalHoliday(timestamp)) return
+
         // Per-contact DND window: silence this sender's notifications but keep the SMS.
         val contactDnd = runCatching { ContactDndStore.get(app, address) }.getOrNull()
         if (!trusted && contactDnd != null && contactDnd.enabled &&

@@ -120,6 +120,7 @@ import app.tela.sms.telephony.automation.ScheduledMessage
 import app.tela.sms.telephony.automation.ScheduledRepeat
 import app.tela.sms.telephony.automation.ScheduledStatus
 import app.tela.sms.telephony.automation.ScheduledStore
+import app.tela.sms.telephony.automation.TemplateSamples
 import app.tela.sms.telephony.automation.TemplateStore
 import app.tela.sms.updates.UpdateChannel
 import app.tela.sms.updates.UpdateManager
@@ -379,6 +380,10 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var quietHoursEnabled by mutableStateOf(
         prefBool(TelaPrefs.KEY_QUIET_HOURS_ENABLED, false),
+    )
+        private set
+    var quietHolidaysEnabled by mutableStateOf(
+        prefBool(TelaPrefs.KEY_QUIET_HOLIDAYS_ENABLED, false),
     )
         private set
     var quietStartHour by mutableStateOf(
@@ -893,6 +898,21 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         writePrefs { putBoolean(TelaPrefs.KEY_QUIET_HOURS_ENABLED, enabled) }
     }
 
+    /**
+     * Opt-in all-day silence on India's fixed-date national holidays (Republic
+     * Day, Independence Day, Gandhi Jayanti). Trusted senders still alert and
+     * the SMS is always saved.
+     */
+    fun updateQuietHolidaysEnabled(enabled: Boolean) {
+        quietHolidaysEnabled = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_QUIET_HOLIDAYS_ENABLED, enabled) }
+        actionNotice = if (enabled) {
+            "National holiday mode on: notifications are silent on Republic Day, Independence Day and Gandhi Jayanti."
+        } else {
+            "National holiday mode off."
+        }
+    }
+
     fun updateQuietStartHour(hour: Int) {
         val safe = ((hour % 24) + 24) % 24
         quietStartHour = safe
@@ -1386,6 +1406,51 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { TemplateStore.delete(app, id) }.getOrDefault(templates)
             }
             actionNotice = "Template deleted."
+        }
+    }
+
+    /**
+     * Imports bundled regional reply samples into Templates. Samples whose body
+     * already exists are skipped, so adding twice never duplicates. [language]
+     * is null for every language.
+     */
+    fun addTemplateSamples(language: String?) {
+        val app = getApplication<Application>()
+        val wanted = if (language == null) {
+            TemplateSamples.samples
+        } else {
+            TemplateSamples.forLanguage(language)
+        }
+        if (wanted.isEmpty()) return
+        viewModelScope.launch {
+            var added = 0
+            templates = withContext(Dispatchers.IO) {
+                var current = templates
+                wanted.forEach { sample ->
+                    val exists = current.any { it.body == sample.body }
+                    if (exists) return@forEach
+                    val saved = runCatching {
+                        TemplateStore.save(
+                            app,
+                            MessageTemplate(
+                                id = UUID.randomUUID().toString(),
+                                name = "${sample.language}: ${sample.context}",
+                                body = sample.body,
+                            ),
+                        )
+                    }.getOrNull()
+                    if (saved != null && saved.size > current.size) {
+                        current = saved
+                        added++
+                    }
+                }
+                current
+            }
+            actionNotice = if (added > 0) {
+                "Added $added ${language ?: "regional"} sample${if (added == 1) "" else "s"} to Templates."
+            } else {
+                "Those samples are already in Templates."
+            }
         }
     }
 

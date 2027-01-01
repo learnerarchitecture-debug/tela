@@ -4,6 +4,42 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0-alpha08] - 2027-01-01
+
+India-first increment: bundled regional reply samples in seven Indian
+languages and an opt-in national-holiday quiet mode. Real on-device SMS is
+unchanged. Everything runs on the phone; 0 sent to cloud by Tela.
+
+### Added
+
+- **Regional reply samples.** Hindi, Marathi, Tamil, Telugu, Bengali,
+  Gujarati and Kannada reply samples (on the way / running late / agreed)
+  importable into Templates from Settings > Tela Flow > Automation; duplicate
+  bodies are skipped. Nothing is sent until the user sends it.
+- **National holiday mode (opt-in).** All-day notification silence on
+  Republic Day, Independence Day and Gandhi Jayanti; trusted senders still
+  alert; SMS always saved. Fixed national holidays only - festivals are never
+  guessed.
+- **Tests.** Holiday detection and sample data unit tested; 384 total unit
+  tests pass.
+
+### Changed
+
+- Roadmap correction: the guided 1909/1930/cybercrime.gov.in reporting links
+  already shipped in v2.0.0-alpha07; earlier 3.1 notes mislabelled them as
+  planned.
+- `versionCode` 26 -> 27, `versionName` `3.1.0-alpha07` -> `3.1.0-alpha08`.
+
+### Honest limits
+
+- Not UI localisation: the interface remains English-only; regional-language
+  UI and on-device translation remain planned.
+- Only the three fixed national holidays are bundled; festival dates move
+  every year and are not guessed.
+- Holiday silencing affects incoming SMS notifications only.
+- Incoming MMS retrieval, duress PIN, contact-card notes, notification
+  grouping and the section 2 UI remainder remain planned.
+
 ## [3.1.0-alpha07] - 2027-01-01
 
 Shield and Ledger incremental: spending trends, opt-in budget threshold

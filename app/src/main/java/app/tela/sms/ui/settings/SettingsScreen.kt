@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Power
@@ -1556,6 +1557,16 @@ private fun FlowSection(viewModel: TelaViewModel) {
                     onIncrease = { viewModel.updateQuietEndHour(viewModel.quietEndHour + 1) },
                 )
             }
+            Spacer(modifier = Modifier.height(10.dp))
+            ToggleRow(
+                icon = Icons.Rounded.NotificationsOff,
+                title = "National holiday mode",
+                subtitle = "Silence all message notifications on India's national holidays: Republic Day (26 Jan), " +
+                    "Independence Day (15 Aug) and Gandhi Jayanti (2 Oct). Trusted senders still alert and SMS are " +
+                    "still saved. Off by default; only fixed-date national holidays are used, never guessed festivals.",
+                checked = viewModel.quietHolidaysEnabled,
+                onCheckedChange = viewModel::updateQuietHolidaysEnabled,
+            )
             Spacer(modifier = Modifier.height(10.dp))
             CardNote(
                 "Tela Flow runs on this phone only. OTP cleanup uses Android alarms, which can be delayed by Doze " +

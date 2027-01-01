@@ -28,6 +28,9 @@ object TelaPrefs {
     const val KEY_QUIET_START_HOUR = "flow_quiet_start_hour"
     const val KEY_QUIET_END_HOUR = "flow_quiet_end_hour"
 
+    /** v3.1.0-alpha08: opt-in all-day silence on India's fixed national holidays. */
+    const val KEY_QUIET_HOLIDAYS_ENABLED = "flow_quiet_holidays_enabled"
+
     // Flow 2.0 automation
     const val KEY_FLOW_DIGEST_ENABLED = "flow_digest_enabled"
     const val KEY_FLOW_DIGEST_HOUR = "flow_digest_hour"
