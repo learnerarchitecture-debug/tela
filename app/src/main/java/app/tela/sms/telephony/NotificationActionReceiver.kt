@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import app.tela.sms.data.ShieldFeedback
 
-/** Handles Mark read / Delete / Not spam actions from SMS notifications. */
+/** Handles Mark read / Delete / Archive / Not spam actions from SMS notifications. */
 class NotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -29,6 +29,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 if (threadId > 0L) NotificationHelper.cancel(app, threadId)
                 TelephonyEvents.notifyChanged()
             }
+            ACTION_ARCHIVE -> {
+                // Archive hides the thread from the inbox; nothing is deleted.
+                if (threadId > 0L) {
+                    runCatching { ThreadPrefs.setArchived(app, threadId, true) }
+                    NotificationHelper.cancel(app, threadId)
+                    TelephonyEvents.notifyChanged()
+                }
+            }
             ACTION_NOT_SPAM -> {
                 val address = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
                 val body = intent.getStringExtra(EXTRA_BODY)
@@ -51,6 +59,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_MARK_READ = "app.tela.sms.action.NOTIF_MARK_READ"
         const val ACTION_DELETE = "app.tela.sms.action.NOTIF_DELETE"
+        const val ACTION_ARCHIVE = "app.tela.sms.action.NOTIF_ARCHIVE"
         const val ACTION_NOT_SPAM = "app.tela.sms.action.NOTIF_NOT_SPAM"
         const val EXTRA_ROW_ID = "row_id"
         const val EXTRA_THREAD_ID = "thread_id"

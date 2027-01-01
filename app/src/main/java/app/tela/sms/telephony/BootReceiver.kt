@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Re-arms Tela Flow scheduled-send alarms after a reboot or app update, when
- * Android has cleared the previous alarms. The receiver only re-registers alarms;
- * it never sends anything itself. Scheduled messages whose time passed while the
- * phone was off stay PENDING and go out the next time Tela is opened.
+ * Re-arms Tela's background alarms after a reboot or app update, when Android
+ * has cleared the previous alarms: scheduled sends, reminders, digests and
+ * scheduled backups. The receiver only re-registers alarms; it never sends an
+ * SMS itself. Scheduled messages whose time passed while the phone was off stay
+ * PENDING and go out the next time Tela is opened; a reminder that came due
+ * posts once, like any late alarm.
  */
 class BootReceiver : BroadcastReceiver() {
 
@@ -21,7 +23,7 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
-                runCatching { FlowAutomation.rearmPendingAlarms(context.applicationContext) }
+                runCatching { FlowAutomation.rearmAllAlarms(context.applicationContext) }
             } finally {
                 pending.finish()
             }

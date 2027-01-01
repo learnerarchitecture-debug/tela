@@ -26,8 +26,8 @@ android {
         applicationId = "app.tela.sms"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "3.1.0-alpha05"
+        versionCode = 25
+        versionName = "3.1.0-alpha06"
         manifestPlaceholders["appLabel"] = "Tela"
 
         vectorDrawables {

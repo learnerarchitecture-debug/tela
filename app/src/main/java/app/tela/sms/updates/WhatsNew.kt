@@ -9,6 +9,16 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0-alpha06" to """
+            Notifications, platform and accessibility
+            - Notification channels are split: verification codes and transaction alerts get their own channels (heads-up by default) and everything else stays in the quieter messages channel. Control each kind independently in Android's notification settings.
+            - An Archive action on message notifications hides the conversation from the inbox without deleting anything, next to Mark read and Delete.
+            - Launcher shortcuts: long-press the Tela icon for New message and Search messages.
+            - After a reboot or app update, Tela re-arms scheduled sends, reminders, digests and scheduled backups. A reminder that came due while the phone was off posts once, like a late alarm; scheduled sends wait for the next app open.
+            - Respects the system "Remove animations" accessibility setting: the launch fade and screen transitions become instant.
+            - Accessibility audit: every icon-only interactive element on the main screens carries a TalkBack label; remaining empty descriptions are decorative icons beside text labels.
+            - Still planned, not shipped: settings search and reorganisation, two-pane tablet layout, customisable inbox, incoming MMS retrieval, on-device translation and duress PIN.
+        """.trimIndent(),
         "3.1.0-alpha05" to """
             Messaging, MMS and scheduling
             - Send up to 10 photos in one MMS: pick several in the composer, review the photo strip and remove any before sending. Each photo is compressed on this phone to fit carrier limits; nothing is dropped silently.

@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -98,6 +100,11 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
     var showLaunch by rememberSaveable { mutableStateOf(true) }
 
     val launchOverlayVisible = showLaunch
+
+    // Respect the system "Remove animations" accessibility setting: the launch
+    // fade and screen transitions become instant when it is on.
+    val launchContext = LocalContext.current
+    val reducedMotion = remember(launchContext) { TelaMotion.animationsDisabled(launchContext) }
 
     LaunchedEffect(viewModel.hasOnboarded) {
         if (viewModel.hasOnboarded) {
@@ -177,7 +184,11 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
             AnimatedVisibility(
                 visible = showLaunch,
                 enter = EnterTransition.None,
-                exit = fadeOut(animationSpec = tween(420)),
+                exit = if (reducedMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(animationSpec = tween(420))
+                },
             ) {
                 TelaLaunchScreen(onFinished = { showLaunch = false })
             }
@@ -230,15 +241,20 @@ private fun TelaMain(viewModel: TelaViewModel) {
     val smsActions = rememberSmsSetupActions(viewModel)
     val activeScreen = viewModel.activeConversationId
         ?: if (viewModel.showTrashScreen) TRASH_SCREEN_KEY else null
+    // With "Remove animations" on, opening or closing a conversation is instant.
+    val mainContext = LocalContext.current
+    val reducedMotion = remember(mainContext) { TelaMotion.animationsDisabled(mainContext) }
     AnimatedContent(
         targetState = activeScreen,
         transitionSpec = {
-            if (targetState != null) {
-                (slideInHorizontally(animationSpec = tween(300)) { it / 3 } + fadeIn(tween(260))) togetherWith
-                    (slideOutHorizontally(animationSpec = tween(300)) { -it / 8 } + fadeOut(tween(220)))
-            } else {
-                (slideInHorizontally(animationSpec = tween(300)) { -it / 4 } + fadeIn(tween(260))) togetherWith
-                    (slideOutHorizontally(animationSpec = tween(300)) { it / 3 } + fadeOut(tween(220)))
+            when {
+                reducedMotion -> EnterTransition.None togetherWith ExitTransition.None
+                targetState != null ->
+                    (slideInHorizontally(animationSpec = tween(300)) { it / 3 } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(animationSpec = tween(300)) { -it / 8 } + fadeOut(tween(220)))
+                else ->
+                    (slideInHorizontally(animationSpec = tween(300)) { -it / 4 } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(animationSpec = tween(300)) { it / 3 } + fadeOut(tween(220)))
             }
         },
         label = "tela_main_navigation",

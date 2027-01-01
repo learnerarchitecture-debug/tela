@@ -233,6 +233,10 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var composeRequest by mutableStateOf<ComposeRequest?>(null)
         private set
 
+    /** Launcher shortcut "Search messages": the inbox should open its search bar. */
+    var openSearchRequest by mutableStateOf(false)
+        private set
+
     var blockedSenderCount by mutableStateOf(
         runCatching { SenderOverrides.blockedCount(application) }.getOrDefault(0),
     )
@@ -665,6 +669,10 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeComposeRequest() {
         composeRequest = null
+    }
+
+    fun consumeOpenSearchRequest() {
+        openSearchRequest = false
     }
 
     fun updateDynamicColor(enabled: Boolean) {
@@ -2581,6 +2589,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             lockNow()
         }
         selectedTab = TelaTab.MESSAGES
+        if (request.newMessage) {
+            composeRequest = ComposeRequest()
+            return
+        }
+        if (request.openSearch) {
+            openSearchRequest = true
+            return
+        }
         val threadId = request.threadId
         if (threadId != null) {
             val conversation = conversations.firstOrNull { it.threadId == threadId }

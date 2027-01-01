@@ -21,10 +21,17 @@
 > picture-message labelling and an honest MMS status pass. Within section 5,
 > incoming MMS retrieval (the platform does not hand incoming MMS content to
 > third-party default SMS apps), audio/vCard/location attachment types,
-> contact-card notes and guided 1909/1930 reporting links remain planned. The
-> rest of section 2 (two-pane, settings search/reorg, customisable inbox,
-> empty-state/onboarding refresh, accent theming, motion), the section 3 duress
-> PIN, and sections 6-8 are still planned, not started. This is the next minor after `3.0.x`. It picks up
+> contact-card notes and guided 1909/1930 reporting links remain planned.
+> `3.1.0-alpha06` ships the notifications, platform and accessibility
+> increment: split OTP/transaction notification channels with independent
+> Android controls, an Archive notification action, launcher shortcuts for New
+> message and Search messages, reboot re-arm for reminders, digests and
+> scheduled backups, reduced-motion support and an accessibility label audit.
+> Within section 6, notification grouping and per-category quiet-hours remain
+> planned. The rest of section 2 (two-pane, settings search/reorg, customisable
+> inbox, empty-state/onboarding refresh, accent theming, iconography polish),
+> the section 3 duress PIN, and sections 7-8 are still planned, not started.
+> This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update
 > flow, a fresher UI, deeper security and powerful "select to delete" — into a concrete

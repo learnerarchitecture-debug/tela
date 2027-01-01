@@ -26,11 +26,11 @@ import app.tela.sms.security.PreviewPolicy
 /** Real incoming SMS/MMS notifications with OTP and preview masking controls. */
 object NotificationHelper {
 
-    const val CHANNEL_MESSAGES = "tela_messages"
-    const val CHANNEL_MMS = "tela_mms"
-    const val CHANNEL_AUTOMATION = "tela_automation"
-    const val CHANNEL_REMINDERS = "tela_reminders"
-    const val CHANNEL_SHIELD = "tela_shield"
+    const val CHANNEL_MESSAGES = NotificationRouting.CHANNEL_MESSAGES
+    const val CHANNEL_MMS = NotificationRouting.CHANNEL_MMS
+    const val CHANNEL_AUTOMATION = NotificationRouting.CHANNEL_AUTOMATION
+    const val CHANNEL_REMINDERS = NotificationRouting.CHANNEL_REMINDERS
+    const val CHANNEL_SHIELD = NotificationRouting.CHANNEL_SHIELD
     private const val MMS_NOTIFICATION_ID = 0x7f0f0001
     private const val MMS_NOTIFICATION_TEXT =
         "Tela can't download this picture message from your carrier yet. " +
@@ -47,9 +47,28 @@ object NotificationHelper {
             val messages = NotificationChannel(
                 CHANNEL_MESSAGES,
                 "SMS messages",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Personal messages, promotions, spam and fraud alerts"
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
+            // Split channels so each kind of alert can be controlled independently
+            // in Android's notification settings. OTP and transactions may heads-up;
+            // the rest arrive quietly. Users can change any channel afterwards.
+            val otp = NotificationChannel(
+                NotificationRouting.CHANNEL_OTP,
+                "Verification codes",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Incoming SMS and verification codes"
+                description = "OTP alerts with a one-tap copy action"
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
+            val transactions = NotificationChannel(
+                NotificationRouting.CHANNEL_TRANSACTIONS,
+                "Transactions",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Banks, bills, orders and travel alerts"
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
             val mms = NotificationChannel(
@@ -81,6 +100,8 @@ object NotificationHelper {
                 description = "Count-only weekly Shield digest"
             }
             manager.createNotificationChannel(messages)
+            manager.createNotificationChannel(otp)
+            manager.createNotificationChannel(transactions)
             manager.createNotificationChannel(mms)
             manager.createNotificationChannel(automation)
             manager.createNotificationChannel(reminders)
@@ -157,7 +178,10 @@ object NotificationHelper {
             .setConversationTitle(title)
             .addMessage(privateText, timestamp, senderPerson)
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        // Route by Shield category: OTP and transactions get their own
+        // independently controllable channels; everything else stays in messages.
+        val channel = NotificationRouting.channelFor(category)
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_tela)
             .setColor(BRAND_INDIGO)
             .setColorized(true)
@@ -186,7 +210,7 @@ object NotificationHelper {
             } else {
                 copy.lockBody ?: "New message"
             }
-            val publicVersion = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            val publicVersion = NotificationCompat.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_stat_tela)
                 .setColor(BRAND_INDIGO)
                 .setContentTitle(copy.lockTitle ?: rawTitle)
@@ -291,6 +315,23 @@ object NotificationHelper {
                 ),
             ),
         )
+        // Archive hides the conversation from the inbox without deleting anything.
+        if (threadId > 0L) {
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.ic_stat_tela,
+                    "Archive",
+                    actionPendingIntent(
+                        context,
+                        NotificationActionReceiver.ACTION_ARCHIVE,
+                        threadId,
+                        rowId,
+                        address,
+                        body,
+                    ),
+                ),
+            )
+        }
         if (category == TelaCategory.SPAM || category == TelaCategory.FRAUD) {
             builder.addAction(
                 NotificationCompat.Action(

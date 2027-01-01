@@ -76,6 +76,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -98,6 +100,7 @@ import app.tela.sms.ui.components.TelaIconTile
 import app.tela.sms.ui.components.UnreadCountBadge
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
 import app.tela.sms.ui.theme.categoryTone
+import kotlinx.coroutines.delay
 
 @Composable
 fun InboxScreen(
@@ -121,6 +124,17 @@ fun InboxScreen(
     val composeRequest = viewModel.composeRequest
     LaunchedEffect(composeRequest) {
         if (composeRequest != null) showNewMessage = true
+    }
+    // Launcher shortcut "Search messages": open the search bar and focus it.
+    val searchFocusRequester = remember { FocusRequester() }
+    val openSearchRequest = viewModel.openSearchRequest
+    LaunchedEffect(openSearchRequest) {
+        if (openSearchRequest) {
+            showSearch = true
+            delay(120)
+            runCatching { searchFocusRequester.requestFocus() }
+            viewModel.consumeOpenSearchRequest()
+        }
     }
     BackHandler(enabled = inboxSelecting) {
         inboxSelecting = false
@@ -316,6 +330,7 @@ fun InboxScreen(
                     onValueChange = { searchQuery = it },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(searchFocusRequester)
                         .padding(horizontal = 20.dp, vertical = 6.dp),
                     placeholder = { Text("Search messages, people, OTPs") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },

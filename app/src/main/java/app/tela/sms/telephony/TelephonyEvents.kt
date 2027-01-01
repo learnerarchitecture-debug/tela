@@ -31,6 +31,10 @@ data class TelaIntentRequest(
     val emergencyLock: Boolean = false,
     /** Opened by tapping a message notification, used by "lock when a notification is opened". */
     val fromNotification: Boolean = false,
+    /** Launcher shortcut "New message": open the compose dialog. */
+    val newMessage: Boolean = false,
+    /** Launcher shortcut "Search messages": open the inbox search bar. */
+    val openSearch: Boolean = false,
 )
 
 /**
@@ -43,6 +47,8 @@ object TelaIntentRouter {
     const val EXTRA_FROM_NOTIFICATION = "app.tela.sms.extra.FROM_NOTIFICATION"
     const val ACTION_COPY_OTP = "app.tela.sms.action.COPY_OTP"
     const val ACTION_EMERGENCY_LOCK = "app.tela.sms.action.EMERGENCY_LOCK"
+    const val ACTION_NEW_MESSAGE = "app.tela.sms.action.NEW_MESSAGE"
+    const val ACTION_OPEN_SEARCH = "app.tela.sms.action.OPEN_SEARCH"
     const val EXTRA_OTP_CODE = "app.tela.sms.extra.OTP_CODE"
 
     private val _requests = MutableStateFlow<TelaIntentRequest?>(null)
@@ -60,6 +66,8 @@ object TelaIntentRouter {
 
     private fun parse(intent: Intent): TelaIntentRequest? {
         if (intent.action == ACTION_EMERGENCY_LOCK) return TelaIntentRequest(emergencyLock = true)
+        if (intent.action == ACTION_NEW_MESSAGE) return TelaIntentRequest(newMessage = true)
+        if (intent.action == ACTION_OPEN_SEARCH) return TelaIntentRequest(openSearch = true)
         if (intent.action == ACTION_COPY_OTP) {
             val code = intent.getStringExtra(EXTRA_OTP_CODE)?.filter(Char::isDigit)
             if (code.isNullOrBlank()) return null

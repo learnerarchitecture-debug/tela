@@ -111,6 +111,34 @@ object FlowAutomation {
         pending.size
     }.getOrDefault(0)
 
+    /**
+     * Re-registers every background alarm after a reboot or app update: pending
+     * scheduled sends, pending reminders (a reminder that came due while the
+     * phone was off posts once, exactly like a late alarm), and the daily digest,
+     * weekly Shield digest, monthly Ledger summary and scheduled backups when
+     * enabled. Never sends an SMS itself.
+     */
+    fun rearmAllAlarms(context: Context) {
+        runCatching {
+            val app = context.applicationContext
+            rearmPendingAlarms(app)
+            ReminderScheduler.catchUp(app)
+            val prefs = app.getSharedPreferences(TelaPrefs.NAME, Context.MODE_PRIVATE)
+            val digestEnabled = runCatching {
+                prefs.getBoolean(TelaPrefs.KEY_FLOW_DIGEST_ENABLED, false)
+            }.getOrDefault(false)
+            if (digestEnabled) {
+                val hour = runCatching {
+                    prefs.getInt(TelaPrefs.KEY_FLOW_DIGEST_HOUR, 18)
+                }.getOrDefault(18)
+                scheduleDailyDigest(app, hour)
+            }
+            if (ShieldDigestAutomation.isEnabled(app)) ShieldDigestAutomation.scheduleWeekly(app)
+            if (LedgerSummaryAutomation.isEnabled(app)) LedgerSummaryAutomation.scheduleMonthly(app)
+            if (ScheduledBackup.isEnabled(app)) ScheduledBackup.scheduleNext(app)
+        }
+    }
+
     private fun scheduledPendingIntent(app: Context, id: String): PendingIntent {
         val intent = Intent(app, FlowActionReceiver::class.java).apply {
             action = FlowActionReceiver.ACTION_FLOW_TICK

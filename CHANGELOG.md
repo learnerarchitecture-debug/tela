@@ -4,6 +4,50 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0-alpha06] - 2027-01-01
+
+Notifications, platform and accessibility: split notification channels with
+independent Android controls, an Archive notification action, launcher shortcuts
+for New message and Search messages, reboot re-arm for reminders, digests and
+scheduled backups, reduced-motion support and an accessibility label audit.
+Real on-device SMS is unchanged. Everything runs on the phone; 0 sent to cloud
+by Tela.
+
+### Added
+
+- **Notification channel split.** OTP and transaction alerts get their own
+  channels (heads-up by default); everything else stays in the quieter messages
+  channel. Each channel is independently controllable in Android's notification
+  settings.
+- **Archive notification action.** Hides the conversation from the inbox
+  without deleting anything, next to Mark read and Delete.
+- **Launcher shortcuts.** "New message" and "Search messages" via a long press
+  on the Tela icon; registered dynamically so release and debug both resolve.
+- **Full boot re-arm.** Pending scheduled sends, reminders, the daily digest,
+  the weekly Shield digest, the monthly Ledger summary and scheduled backups
+  are re-armed after a reboot or app update. The receiver never sends an SMS.
+- **Reduced motion.** The system "Remove animations" setting makes the launch
+  fade and screen transitions instant.
+- **Tests.** Notification channel routing and heads-up policy unit tested; 364
+  total unit tests pass.
+
+### Changed
+
+- The messages channel is created with DEFAULT importance instead of HIGH on
+  fresh installs; existing installs keep Android's current channel state.
+- `versionCode` 24 -> 25, `versionName` `3.1.0-alpha05` -> `3.1.0-alpha06`.
+
+### Honest limits
+
+- Notification grouping and per-category quiet-hours enhancements remain
+  planned; Android's person-level grouping is the only grouping in this build.
+- Settings search/reorganisation, the two-pane tablet layout and the
+  customisable inbox remain planned.
+- Launcher shortcut rendering and a real reboot cycle are unverified in this
+  environment (no attached device).
+- Incoming MMS retrieval, on-device translation, duress PIN and Wear OS remain
+  planned.
+
 ## [3.1.0-alpha05] - 2027-01-01
 
 Messaging, MMS and scheduling: multi-photo MMS with an on-device compress-to-fit

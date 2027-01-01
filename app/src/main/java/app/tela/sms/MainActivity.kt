@@ -21,6 +21,8 @@ class MainActivity : FragmentActivity() {
         // Mitigate tapjacking overlay attacks; app lock additionally enables FLAG_SECURE.
         window.decorView.filterTouchesWhenObscured = true
         NotificationHelper.ensureChannels(this)
+        // Launcher long-press shortcuts; dynamic so release and debug both resolve.
+        TelaShortcuts.register(this)
         // Handle a notification/share/deep-link intent once on fresh launch, not on rotation.
         if (savedInstanceState == null) {
             TelaIntentRouter.dispatch(this, intent)
