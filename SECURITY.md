@@ -2,10 +2,10 @@
 
 ## Supported versions
 
-Tela is currently an **alpha build** (`2.0.0-alpha01`) with real SMS support, on-device
-encryption, an adaptive Shield and encrypted backup export/import. There is no production
-or stable release yet. Security fixes are applied to the `main` branch and the latest
-published pre-release.
+Tela **3.1.0** is the current stable release: real SMS/MMS, on-device encryption
+(including Vault key rotation), an adaptive Shield, encrypted backup export/import,
+app lock with biometric unlock, notification preview masking and the Tela Ledger.
+Security fixes are applied to the `main` branch and the latest published release.
 
 ## Reporting a vulnerability
 
@@ -23,7 +23,7 @@ Direct link:
 Please include only the minimum data needed to reproduce the issue. Do not include real
 SMS content, phone numbers or personal data from anyone else's device.
 
-This is a volunteer alpha project, so responses are best-effort. There is no bug bounty
+This is a volunteer project, so responses are best-effort. There is no bug bounty
 program.
 
 ## Security model (alpha)
@@ -31,14 +31,28 @@ program.
 What the app does today:
 
 - **Local encryption (Tela Vault):** blocked/trusted sender lists, per-sender drafts,
-  thread pin/mute preferences, the Shield learning profile and the app-lock PIN hash/salt
-  are encrypted at rest with an Android Keystore AES-256-GCM key via `SecureStore`. The
-  key never leaves Keystore and is not exported.
+  thread pin/mute/secure/archived preferences, the Shield learning profile, Flow
+  templates/scheduled sends/reminders/contact DND/rules/category overrides, budget alert
+  state, ledger corrections, the app-lock PIN hash/salt and Clean Slate backups are
+  encrypted at rest with an Android Keystore AES-256-GCM key via `SecureStore`. The key
+  never leaves Keystore and is not exported. **Vault key rotation** re-encrypts every
+  stored value (and every device-bound backup saved inside the app) under a fresh key,
+  atomically, with the active key alias recorded beside the data.
 - **App lock:** PINs are stored as salted PBKDF2-HMAC-SHA256 hashes (120k iterations).
   Five wrong attempts trigger a 30-second lockout; auto-lock can fire instantly or after
-  1/5/15 minutes in the background. While lock is enabled, `FLAG_SECURE` blocks
+  1/5/15 minutes in the background, plus opt-in lock-on-minimize and
+  lock-when-a-notification-opens timing. While lock is enabled, `FLAG_SECURE` blocks
   screenshots and recents previews; `filterTouchesWhenObscured` mitigates tapjacking at
-  all times. An optional unlock delegates to Android's own device-credential screen.
+  all times. Biometric (fingerprint/face) unlock and per-thread/per-category locks are
+  available. Sensitive actions (backup export/import, PIN change/disable, key rotation,
+  Ledger open when locked) re-authenticate with PIN or biometric. Wrong attempts are
+  recorded locally as counts and times only (never what was typed). A "Lock Tela" panic
+  action on notifications locks Tela, clears the clipboard and cancels notifications.
+- **Notification privacy:** per-category and per-thread preview masking (default, sender
+  only or fully hidden); hidden mode uses `VISIBILITY_SECRET`, skips inline reply and
+  OTP-copy actions, and blocks recents/screenshot previews while a hidden conversation is
+  open. Clipboard lifecycle controls can clear copied message text after a delay, on
+  leave, or on demand.
 - **Encrypted backups:** Clean Slate backups are AES-256-GCM `.tela` envelopes. By
   default they use a device-bound Keystore key (`DeviceKeyCrypto`); an optional
   passphrase mode uses PBKDF2-HMAC-SHA256 (120k iterations) + random salt. Legacy
@@ -69,17 +83,17 @@ What the app does today:
   runtime permissions. Message text is not uploaded by Tela.
 - **Notifications:** incoming SMS notifications respect Tela's hide-preview and OTP
   lock-screen masking preferences (subject to Android's notification permission and
-  channel settings), and quick actions (Mark read / Delete / Not spam) run through a
-  non-exported receiver.
+  channel settings), and quick actions (Mark read / Delete / Archive / Not spam) run
+  through a non-exported receiver. OTP and transaction alerts use their own channels.
 
 What is **not** implemented or enforced yet (do not rely on it):
 
-- MMS download, viewing or sending; the WAP-push receiver only posts a notification.
+- Incoming MMS retrieval from the carrier — the WAP push only carries a retrieve URL, so
+  Tela posts a notification; MMS sending (including multi-photo) is implemented.
 - Encryption of Android's system Telephony store — messages themselves are not covered
   by Tela Vault; app lock protects the Tela UI, not the provider database.
-- Biometric (fingerprint/face) app-lock unlock and per-thread/per-category lock — Phase 1
-  of v2.0 is in progress; PIN + device-credential unlock is what ships today.
-- Full-text search across the inbox (planned for Phase 1).
+- On-device translation of regional-language SMS, duress/secondary PIN and a Wear OS
+  companion — all planned.
 - Certificate pinning for the update channel's API hosts.
 - A trained compact ML classifier (deterministic rules plus bounded adaptive learning
   are the only classifiers).

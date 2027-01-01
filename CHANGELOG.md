@@ -4,6 +4,50 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0] - 2027-01-01
+
+The stable 3.1.0 release: everything from the `3.1.0-alpha01` … `alpha08`
+increments, stabilised, plus the GPL-3.0 license. Real on-device SMS is the
+backbone throughout: default SMS role, real inbox and threads, SmsManager
+sending, incoming SMS and notifications, deletion and dual-SIM basics all keep
+working. Everything runs on the phone; 0 sent to cloud by Tela.
+
+### Added
+
+- **The full 3.1 line** (details in the per-increment sections below and in
+  [docs/V3_1_ROADMAP.md](docs/V3_1_ROADMAP.md)): updates and release notes,
+  safe delete with local Trash, UI refresh pass 1, the security core (key
+  rotation, lock timing, preview masking, Ledger lock, re-auth, clipboard
+  controls, panic lock, break-in log), messaging completion (multi-photo MMS,
+  editable recurring scheduled sends, reboot re-arm, group MMS labelling),
+  notifications/platform/accessibility (split channels, Archive action,
+  launcher shortcuts, boot re-arm, reduced motion), the Ledger incremental
+  (trends, budget alerts, corrections) and India-first extras (regional reply
+  samples, national-holiday quiet mode).
+- **GPL-3.0 license** adopted, as documented since the early alpha line.
+- **Device test matrix** (`docs/DEVICE_TEST_MATRIX.md`) — the real-hardware
+  checklist; nothing in it was executed on a device in the 3.1.0 build
+  environment and the document says so.
+
+### Changed
+
+- README status, security model and license sections refreshed for 3.1.0;
+  SECURITY.md updated (Vault rotation, biometric/per-category locks, preview
+  masking, incoming-MMS honesty).
+- `versionCode` 27 -> 28, `versionName` `3.1.0-alpha08` -> `3.1.0`.
+
+### Honest limits
+
+- Incoming MMS retrieval, full UI localisation, on-device translation, duress
+  PIN, contact-card notes, notification grouping, the section 2 UI remainder
+  (two-pane, settings search, customisable inbox, onboarding refresh, accent
+  theming), per-category Shield sensitivity tuning and Wear OS remain planned.
+- MMS status stays Sent/Failed only; no Delivered or Read is ever shown for
+  MMS, and read receipts are impossible for standard SMS.
+- Real-carrier MMS behaviour is unverified in this environment (no attached
+  device); PDU composition is unit tested against the WAP layout rules and the
+  device checklist lives in docs/DEVICE_TEST_MATRIX.md.
+
 ## [3.1.0-alpha08] - 2027-01-01
 
 India-first increment: bundled regional reply samples in seven Indian

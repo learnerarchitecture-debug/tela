@@ -1,6 +1,6 @@
 # Tela v3.1 — Roadmap
 
-> **Status: in progress.** `3.1.0-alpha01` ships section 1, **Updates and release
+> **Status: shipped as `3.1.0`.** `3.1.0-alpha01` ships section 1, **Updates and release
 > notes**: new-release popup, opt-in automatic downloads with a Wi-Fi-only default,
 > pause/resume/cancel downloads, one-tap install, what's new after updating, update
 > channel choice and the installed build number. `3.1.0-alpha02` ships section 4,
@@ -288,16 +288,30 @@ third-party Android SMS app:
 ## 11. Suggested order for v3.1
 
 1. **Updates and release notes** — the next-build priority: new-release popup, opt-in
-   auto-download, one-tap install and "what's new" after updating.
+   auto-download, one-tap install and "what's new" after updating. *(Shipped,
+   `3.1.0-alpha01`.)*
 2. **Selection and safe delete** — the most requested everyday power feature; reversible
-   trash + smart select builds directly on alpha07 multi-select.
+   trash + smart select builds directly on alpha07 multi-select. *(Shipped,
+   `3.1.0-alpha02`.)*
 3. **UI refresh pass 1** — inbox density, conversation polish and navigation; visible value
-   early and de-risks the larger redesign.
+   early and de-risks the larger redesign. *(Shipped, `3.1.0-alpha03`.)*
 4. **Security 3.1 core** — biometric re-auth for sensitive actions, app-lock timing and
-   hidden previews; pairs naturally with the UI work.
+   hidden previews; pairs naturally with the UI work. *(Shipped, `3.1.0-alpha04`,
+   except the duress PIN.)*
 5. **Messaging completion** — multi-photo MMS and honest incoming-MMS investigation.
+   *(Shipped, `3.1.0-alpha05`; incoming-MMS retrieval is platform-blocked and stays
+   an honest notification.)*
 6. **UI refresh pass 2 + accessibility** — two-pane layout, onboarding, TalkBack and contrast.
+   *(Reduced motion and the label audit shipped, `3.1.0-alpha06`; two-pane, onboarding
+   refresh, settings search and theming remain planned.)*
 7. **Shield and Ledger incremental** — offline blocklist, spoofing signals, merchant editing.
+   *(Trends, budget alerts and corrections shipped, `3.1.0-alpha07`; the blocklist and
+   spoofing signals already shipped in earlier increments; per-category sensitivity
+   tuning remains planned.)*
 8. **India-first localisation** — regional languages and on-device translation.
+   *(Regional reply samples and national-holiday quiet mode shipped,
+   `3.1.0-alpha08`; full UI localisation and translation remain planned.)*
 9. **Stabilise and ship `3.1.0`** with a device test matrix, updated security/privacy docs
-   and the license in place.
+   and the license in place. *(Shipped as `3.1.0`: matrix in
+   `docs/DEVICE_TEST_MATRIX.md`, README/SECURITY.md refreshed, GPL-3.0 `LICENSE`
+   added.)*

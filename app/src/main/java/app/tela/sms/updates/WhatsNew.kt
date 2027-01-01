@@ -9,6 +9,20 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0" to """
+            Tela 3.1.0 - the stable release
+            - This is the stable 3.1.0 build: everything from the 3.1.0-alpha01 to alpha08 increments, stabilised.
+            - Updates and release notes: new-release popup, opt-in downloads, one-tap install, bundled what's new, update channels.
+            - Safe delete: local Trash with Undo, multi-select bulk actions, smart selection, duplicate cleanup, tags.
+            - UI refresh: denser inbox, contact photos, sticky dates, full-screen photo viewer, richer composer.
+            - Security core: Vault key rotation, lock timing, notification preview masking, Ledger privacy lock, re-auth for sensitive actions, clipboard controls, panic lock action, break-in log.
+            - Messaging completion: multi-photo MMS (up to 10 photos), editable recurring scheduled sends, reboot re-arm, group picture-message labelling, honest MMS status.
+            - Notifications and platform: split OTP/transaction channels, Archive notification action, launcher shortcuts, full boot re-arm, reduced-motion support.
+            - Ledger incremental: spending trends, opt-in budget alerts, ledger corrections with undo.
+            - India-first: regional reply samples in seven Indian languages and national-holiday quiet mode.
+            - Licence: Tela 3.1.0 is released under GPL-3.0.
+            - Honest limits: incoming MMS retrieval, full UI localisation, on-device translation, duress PIN, contact-card notes and Wear OS remain planned; MMS status stays Sent/Failed only; real SMS stays on your phone.
+        """.trimIndent(),
         "3.1.0-alpha08" to """
             India-first: regional replies and national holiday mode
             - Regional reply samples: ready-made replies in Hindi, Marathi, Tamil, Telugu, Bengali, Gujarati and Kannada ship inside the app. Add one language or all of them into Templates from Settings > Tela Flow > Automation > Templates > Samples, then edit them like any template. Nothing is sent until you send it.
