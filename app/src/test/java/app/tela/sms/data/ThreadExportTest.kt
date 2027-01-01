@@ -55,6 +55,23 @@ class ThreadExportTest {
     }
 
     @Test
+    fun `sensitive redaction also masks long account numbers`() {
+        val redacted = ThreadExport.redactSensitive("Transfer to ac 123456789012 now")
+        assertFalse(redacted.contains("123456789012"))
+        assertTrue(redacted.contains("9012"))
+        val otp = ThreadExport.redactSensitive("Your OTP is 482913 for login")
+        assertEquals("Your OTP is [OTP hidden] for login", otp)
+        val amount = ThreadExport.redactSensitive("Paid Rs.50000 for the form")
+        assertTrue(amount.contains("50000"))
+    }
+
+    @Test
+    fun `redacted export notes both OTP and long-number masking`() {
+        val text = ThreadExport.formatText(conversation(), redactOtp = true, nowMs = 1_800_000_000_000L)
+        assertTrue(text.contains("long digit runs are masked"))
+    }
+
+    @Test
     fun `json export parses and carries every message`() {
         val json = JSONObject(ThreadExport.formatJson(conversation(), redactOtp = true))
         assertEquals("Tela", json.getString("app"))

@@ -149,6 +149,7 @@ import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.UpiPaymentGuard
 import app.tela.sms.data.UpiPaymentWarning
+import app.tela.sms.security.PreviewMode
 import app.tela.sms.telephony.ConversationDateGroups
 import app.tela.sms.telephony.MessageReminder
 import app.tela.sms.telephony.MmsAttachmentPrep
@@ -200,6 +201,9 @@ fun ConversationScreen(
     isHidden: Boolean = false,
     onToggleHidden: (() -> Unit)? = null,
     onOtpCopied: (String) -> Unit = {},
+    onMessageTextCopied: () -> Unit = {},
+    notificationPreviewMode: PreviewMode = PreviewMode.DEFAULT,
+    onNotificationPreviewModeChange: (PreviewMode) -> Unit = {},
     isArchived: Boolean = false,
     onToggleArchive: () -> Unit = {},
     contactDnd: ContactDnd? = null,
@@ -413,6 +417,8 @@ fun ConversationScreen(
                             onOpenReminders = { showReminders = true },
                             onOpenExport = { showExportDialog = true },
                             onOpenQuickReplies = { showQuickReplies = true },
+                            notificationPreviewMode = notificationPreviewMode,
+                            onNotificationPreviewModeChange = onNotificationPreviewModeChange,
                         )
                     }
                 },
@@ -436,6 +442,7 @@ fun ConversationScreen(
                                 val copied = selectedMessages.joinToString("\n") { it.body }.trim()
                                 if (copied.isNotEmpty()) {
                                     clipboard.setText(AnnotatedString(copied))
+                                    onMessageTextCopied()
                                     scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
                                 } else {
                                     scope.launch { snackbarHostState.showSnackbar("Nothing to copy") }
@@ -725,6 +732,7 @@ fun ConversationScreen(
             },
         )
     }
+
 }
 
 @Composable
@@ -1028,9 +1036,9 @@ private fun ExportThreadDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Mask OTP codes", style = MaterialTheme.typography.bodyMedium)
+                        Text("Mask OTP codes and long numbers", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Replaces detected verification codes with [OTP hidden].",
+                            text = "Replaces verification codes with [OTP hidden] and keeps only the last 4 digits of long account or card numbers.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1127,8 +1135,11 @@ private fun ConversationTopBar(
     onOpenReminders: () -> Unit,
     onOpenExport: () -> Unit = {},
     onOpenQuickReplies: () -> Unit = {},
+    notificationPreviewMode: PreviewMode = PreviewMode.DEFAULT,
+    onNotificationPreviewModeChange: (PreviewMode) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var showPreviewDialog by remember { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -1336,9 +1347,86 @@ private fun ConversationTopBar(
                             },
                         )
                     }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                when (notificationPreviewMode) {
+                                    PreviewMode.DEFAULT -> "Notification preview: default"
+                                    PreviewMode.SENDER_ONLY -> "Notification preview: sender only"
+                                    PreviewMode.HIDDEN -> "Notification preview: hidden"
+                                },
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            showPreviewDialog = true
+                        },
+                    )
                 }
             }
         }
+    }
+
+    if (showPreviewDialog) {
+        AlertDialog(
+            onDismissRequest = { showPreviewDialog = false },
+            title = { Text("Notification preview") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Choose how much this conversation's notifications may reveal on the lock screen and in the shade.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    PreviewMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onNotificationPreviewModeChange(mode)
+                                    showPreviewDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = notificationPreviewMode == mode,
+                                onClick = {
+                                    onNotificationPreviewModeChange(mode)
+                                    showPreviewDialog = false
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(mode.label, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = when (mode) {
+                                        PreviewMode.DEFAULT ->
+                                            "Follow your default notification settings."
+                                        PreviewMode.SENDER_ONLY ->
+                                            "Show the sender's name, never the message text."
+                                        PreviewMode.HIDDEN ->
+                                            "Show only \"Tela\" and \"New message\"."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPreviewDialog = false }) { Text("Done") }
+            },
+        )
     }
 }
 

@@ -10,8 +10,9 @@ import java.util.Locale
  * Formats one conversation as plain text or JSON for a user-initiated export via
  * Android's Storage Access Framework. Tela never writes files in the background and
  * never uploads anything; the user picks the destination every time. With
- * [redactOtp] the detected one-time code in each message is replaced so exported
- * files do not carry live verification codes.
+ * [redactOtp] the detected one-time code in each message is replaced and long
+ * digit runs (account/card numbers) keep only their last four digits, so exported
+ * files do not carry live verification codes or full account numbers.
  */
 object ThreadExport {
 
@@ -21,8 +22,14 @@ object ThreadExport {
         return body.replace(code, "[OTP hidden]")
     }
 
+    /**
+     * Redacts both the OTP code and long digit runs. Amount-like figures are never
+     * treated as OTPs, matching Tela Shield's evidence summary.
+     */
+    fun redactSensitive(body: String): String = FraudEvidence.redactSensitive(body)
+
     private fun messageBody(message: Message, redactOtp: Boolean): String =
-        if (redactOtp) redactOtpCodes(message.body) else message.body
+        if (redactOtp) redactSensitive(message.body) else message.body
 
     private fun timeFormatter(): SimpleDateFormat =
         SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault())
@@ -38,7 +45,9 @@ object ThreadExport {
         appendLine("Number: ${conversation.address.ifBlank { "(unknown)" }}")
         appendLine("Category: ${conversation.category.label}")
         appendLine("SIM: ${conversation.simLabel.ifBlank { "default" }}")
-        if (redactOtp) appendLine("Note: OTP codes in this file are hidden.")
+        if (redactOtp) {
+            appendLine("Note: OTP codes in this file are hidden; long digit runs are masked too.")
+        }
         appendLine("Messages: ${conversation.messages.size}")
         appendLine("----------------------------------------")
         conversation.messages.forEach { message ->
@@ -68,6 +77,7 @@ object ThreadExport {
         root.put("category", conversation.category.name)
         root.put("simLabel", conversation.simLabel)
         root.put("redactedOtp", redactOtp)
+        root.put("redactedSensitive", redactOtp)
         val messages = JSONArray()
         conversation.messages.forEach { message ->
             messages.put(

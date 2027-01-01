@@ -43,6 +43,26 @@ object PerCategoryLockStore {
 }
 
 /**
+ * Ledger privacy lock: when enabled, opening the Ledger tab asks for the app-lock
+ * PIN (or fingerprint/face) first. The unlock lasts for the app session only.
+ * Encrypted at rest like the other privacy locks.
+ */
+object LedgerLockStore {
+    private const val KEY = "privacy_ledger_lock_v1"
+
+    fun isEnabled(context: Context): Boolean =
+        SecureStore.getBoolean(context, KEY, false)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        SecureStore.putBoolean(context, KEY, enabled)
+    }
+
+    fun clear(context: Context) {
+        SecureStore.remove(context, KEY)
+    }
+}
+
+/**
  * Hidden / stealth threads: threads the user hides behind a secret gesture. Hidden
  * threads do not appear in the inbox or search until revealed. Encrypted at rest.
  */

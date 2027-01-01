@@ -27,8 +27,10 @@ data class TelaIntentRequest(
     val body: String? = null,
     /** OTP quick-action: copy this code once Tela is unlocked and in the foreground. */
     val copyOtp: String? = null,
-    /** Emergency lock Quick Settings tile: lock Tela immediately. */
+    /** Emergency lock Quick Settings tile or notification panic action: lock Tela immediately. */
     val emergencyLock: Boolean = false,
+    /** Opened by tapping a message notification, used by "lock when a notification is opened". */
+    val fromNotification: Boolean = false,
 )
 
 /**
@@ -38,6 +40,7 @@ data class TelaIntentRequest(
 object TelaIntentRouter {
 
     const val EXTRA_OPEN_THREAD_ID = "app.tela.sms.extra.OPEN_THREAD_ID"
+    const val EXTRA_FROM_NOTIFICATION = "app.tela.sms.extra.FROM_NOTIFICATION"
     const val ACTION_COPY_OTP = "app.tela.sms.action.COPY_OTP"
     const val ACTION_EMERGENCY_LOCK = "app.tela.sms.action.EMERGENCY_LOCK"
     const val EXTRA_OTP_CODE = "app.tela.sms.extra.OTP_CODE"
@@ -63,7 +66,12 @@ object TelaIntentRouter {
             return TelaIntentRequest(copyOtp = code)
         }
         val threadId = intent.getLongExtra(EXTRA_OPEN_THREAD_ID, -1L)
-        if (threadId > 0L) return TelaIntentRequest(threadId = threadId)
+        if (threadId > 0L) {
+            return TelaIntentRequest(
+                threadId = threadId,
+                fromNotification = intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false),
+            )
+        }
 
         return when (intent.action) {
             Intent.ACTION_SENDTO, Intent.ACTION_VIEW -> parseSmsUri(intent)

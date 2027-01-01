@@ -9,6 +9,20 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0-alpha04" to """
+            Security and privacy core
+            - Vault key rotation: re-encrypt every stored value and every device-bound backup under a fresh Android Keystore key, in one safe step. If anything cannot be read, nothing changes.
+            - Lock on minimize and lock-when-a-notification-opens timing controls, next to the existing auto-lock delay.
+            - Notification previews can now be limited per category and per conversation: default, sender only, or fully hidden. Hidden conversations also block recents and screenshot previews while open.
+            - Ledger privacy lock: require your PIN or fingerprint before opening the Ledger tab.
+            - Sensitive actions (backup export and import, changing or turning off the PIN, key rotation) now ask for a PIN or fingerprint re-auth when app lock is on.
+            - Clipboard controls: clear copied message text after a delay, clear the clipboard when leaving Tela, and a manual "Clear clipboard now" button.
+            - A "Lock Tela" action on message notifications locks Tela, clears the clipboard and cancels notifications in one tap, alongside the Quick Settings tile.
+            - Failed unlock attempts are recorded locally as counts and times only, shown in Security health, and can be cleared.
+            - Security health now covers backup freshness, notification previews, clipboard state, update status and failed attempts.
+            - Conversation exports mask long account or card numbers in addition to OTP codes.
+            - Still planned, not shipped: duress PIN, on-device translation and incoming MMS retrieval.
+        """.trimIndent(),
         "3.1.0-alpha03" to """
             UI refresh pass 1
             - Inbox rows are denser: sender, time, preview, category dot, SIM chip and unread badge fit in less vertical space.

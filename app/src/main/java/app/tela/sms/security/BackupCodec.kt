@@ -25,6 +25,7 @@ object BackupCodec {
         val ciphertext: String,
         val salt: String? = null,
         val createdAt: Long = System.currentTimeMillis(),
+        val keyAlias: String? = null,
     )
 
     fun sealWithDeviceKey(context: Context, plaintext: String): String {
@@ -33,6 +34,7 @@ object BackupCodec {
             scope = SCOPE_DEVICE,
             iv = encrypted.ivBase64,
             ciphertext = encrypted.ciphertextBase64,
+            keyAlias = encrypted.keyAlias,
         )
         return toJson(envelope)
     }
@@ -40,7 +42,8 @@ object BackupCodec {
     fun openWithDeviceKey(context: Context, envelopeJson: String): String {
         val envelope = parse(envelopeJson)
         require(envelope.scope == SCOPE_DEVICE) { "This backup needs its passphrase, not the device key." }
-        val plain = DeviceKeyCrypto.decrypt(context, envelope.iv, envelope.ciphertext)
+        val alias = envelope.keyAlias?.takeIf { it.isNotBlank() } ?: DeviceKeyCrypto.LEGACY_ALIAS
+        val plain = DeviceKeyCrypto.decryptWithAlias(context, envelope.iv, envelope.ciphertext, alias)
         return String(plain, Charsets.UTF_8)
     }
 
@@ -78,6 +81,7 @@ object BackupCodec {
         put("iv", envelope.iv)
         put("ciphertext", envelope.ciphertext)
         if (envelope.salt != null) put("salt", envelope.salt)
+        if (envelope.keyAlias != null) put("keyAlias", envelope.keyAlias)
         put("createdAtEpochMs", envelope.createdAt)
     }.toString()
 
@@ -112,6 +116,8 @@ object BackupCodec {
             ciphertext = ciphertext,
             salt = root.optString("salt").takeIf { it.isNotBlank() && !root.isNull("salt") },
             createdAt = root.optLong("createdAtEpochMs", 0L),
+            keyAlias = root.optString("keyAlias")
+                .takeIf { it.isNotBlank() && !root.isNull("keyAlias") },
         )
     }
 

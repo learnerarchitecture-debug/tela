@@ -54,8 +54,13 @@ import app.tela.sms.security.AppLockStore
 import app.tela.sms.security.BackupCodec
 import app.tela.sms.security.BackupSnapshot
 import app.tela.sms.security.ClipboardVault
+import app.tela.sms.security.FailedUnlockLog
 import app.tela.sms.security.HiddenThreadStore
+import app.tela.sms.security.KeyRotation
+import app.tela.sms.security.LedgerLockStore
 import app.tela.sms.security.PerCategoryLockStore
+import app.tela.sms.security.PreviewMaskStore
+import app.tela.sms.security.PreviewMode
 import app.tela.sms.security.BackupConversation
 import app.tela.sms.security.BackupFormat
 import app.tela.sms.security.BackupMessage
@@ -345,6 +350,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         prefInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, 0).coerceAtLeast(0),
     )
         private set
+    var lockOnMinimize by mutableStateOf(
+        prefBool(TelaPrefs.KEY_LOCK_ON_MINIMIZE, false),
+    )
+        private set
+    var lockOnNotificationOpen by mutableStateOf(
+        prefBool(TelaPrefs.KEY_LOCK_ON_NOTIFICATION_OPEN, false),
+    )
+        private set
 
     var autoDeleteOtpMinutes by mutableStateOf(
         prefInt(TelaPrefs.KEY_AUTO_DELETE_OTP_MINUTES, 0).coerceAtLeast(0),
@@ -427,6 +440,20 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         prefInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, 60).coerceIn(15, 300),
     )
         private set
+    /** When on, leaving Tela clears the system clipboard as a best-effort measure. */
+    var clearClipboardOnExit by mutableStateOf(
+        prefBool(TelaPrefs.KEY_CLEAR_CLIPBOARD_ON_EXIT, false),
+    )
+        private set
+    /** When on, copied message text is cleared from the clipboard after the guard delay. */
+    var clearMessageClipboard by mutableStateOf(
+        prefBool(TelaPrefs.KEY_CLEAR_MESSAGE_CLIPBOARD, false),
+    )
+        private set
+    var lastKeyRotationMs by mutableStateOf(
+        prefLong(TelaPrefs.KEY_LAST_KEY_ROTATION_MS, 0L),
+    )
+        private set
 
     private var lastBackgroundAt = 0L
     private var failedUnlockAttempts = 0
@@ -450,6 +477,25 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var hiddenThreadIds by mutableStateOf(setOf<Long>())
         private set
     var showHiddenThreads by mutableStateOf(false)
+        private set
+    var threadPreviewModes by mutableStateOf(
+        runCatching { PreviewMaskStore.threadModes(application) }.getOrDefault(emptyMap()),
+    )
+        private set
+    var categoryPreviewModes by mutableStateOf(
+        runCatching { PreviewMaskStore.categoryModes(application) }.getOrDefault(emptyMap()),
+    )
+        private set
+    var failedUnlockLog by mutableStateOf(
+        runCatching { FailedUnlockLog.read(application) }
+            .getOrDefault(FailedUnlockLog.Log(0, emptyList())),
+    )
+        private set
+    var ledgerLockEnabled by mutableStateOf(
+        runCatching { LedgerLockStore.isEnabled(application) }.getOrDefault(false),
+    )
+        private set
+    var ledgerUnlocked by mutableStateOf(false)
         private set
     var categoryUnlocked by mutableStateOf(setOf<TelaCategory>())
         private set
@@ -583,7 +629,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Called when the activity goes to the background; starts the auto-lock timer. */
     fun onAppBackground() {
-        if (appLockEnabled) lastBackgroundAt = SystemClock.elapsedRealtime()
+        if (appLockEnabled) {
+            lastBackgroundAt = SystemClock.elapsedRealtime()
+            if (lockOnMinimize) lockNow()
+        }
+        if (clearClipboardOnExit) clearClipboardBestEffort()
     }
 
     fun refreshTelephonyStatus(triggerReload: Boolean = true) {
@@ -715,10 +765,28 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         writePrefs { putInt(TelaPrefs.KEY_AUTO_LOCK_MINUTES, safe) }
     }
 
+    fun updateLockOnMinimize(enabled: Boolean) {
+        lockOnMinimize = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_LOCK_ON_MINIMIZE, enabled) }
+    }
+
+    fun updateLockOnNotificationOpen(enabled: Boolean) {
+        lockOnNotificationOpen = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_LOCK_ON_NOTIFICATION_OPEN, enabled) }
+    }
+
+    /** Checks the app-lock PIN before a sensitive action without unlocking the app. */
+    fun verifySensitivePin(pin: String): Boolean {
+        val ok = runCatching { AppLockStore.verifyPin(getApplication(), pin) }.getOrDefault(false)
+        if (!ok) recordFailedUnlock("sensitive")
+        return ok
+    }
+
     fun lockNow() {
         if (!appLockEnabled) return
         isLocked = true
         categoryUnlocked = emptySet()
+        ledgerUnlocked = false
         unlockError = null
     }
 
@@ -739,6 +807,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             return true
         }
         failedUnlockAttempts++
+        recordFailedUnlock("pin")
         if (failedUnlockAttempts >= MAX_UNLOCK_ATTEMPTS) {
             failedUnlockAttempts = 0
             lockoutUntil = now + UNLOCK_LOCKOUT_MS
@@ -786,6 +855,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         if (timeoutMs == 0L || elapsed >= timeoutMs) {
             isLocked = true
             categoryUnlocked = emptySet()
+            ledgerUnlocked = false
             unlockError = null
         }
     }
@@ -828,7 +898,46 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         writePrefs { putInt(TelaPrefs.KEY_CLIPBOARD_GUARD_SECONDS, safe) }
     }
 
+    fun updateClearClipboardOnExit(enabled: Boolean) {
+        clearClipboardOnExit = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_CLEAR_CLIPBOARD_ON_EXIT, enabled) }
+    }
+
+    fun updateClearMessageClipboard(enabled: Boolean) {
+        clearMessageClipboard = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_CLEAR_MESSAGE_CLIPBOARD, enabled) }
+    }
+
     private var clipboardClearJob: Job? = null
+
+    private fun clearClipboardBestEffort() {
+        runCatching {
+            val clipboard = getApplication<Application>()
+                .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+        }
+    }
+
+    /** Manual clear: cancels any pending timer and empties the system clipboard. */
+    fun clearClipboardNow() {
+        clipboardClearJob?.cancel()
+        clearClipboardBestEffort()
+        actionNotice = "Clipboard cleared."
+    }
+
+    private fun scheduleClipboardClear(delayMs: Long) {
+        clipboardClearJob?.cancel()
+        clipboardClearJob = viewModelScope.launch {
+            try {
+                kotlinx.coroutines.delay(delayMs)
+                clearClipboardBestEffort()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Android may block background clipboard writes; the guard is best-effort.
+            }
+        }
+    }
 
     /**
      * Best-effort clipboard guard: after a copied OTP, clears the clipboard once the
@@ -837,20 +946,30 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun protectClipboardOtp() {
         if (!clipboardGuardEnabled) return
-        clipboardClearJob?.cancel()
-        clipboardClearJob = viewModelScope.launch {
-            try {
-                kotlinx.coroutines.delay(clipboardGuardSeconds * 1000L)
-                runCatching {
-                    val clipboard = getApplication<Application>()
-                        .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+        scheduleClipboardClear(clipboardGuardSeconds * 1000L)
+    }
+
+    /** Called when the user copies message text in a thread; clears it if enabled. */
+    fun onMessageTextCopied() {
+        if (!clearMessageClipboard) return
+        scheduleClipboardClear(clipboardGuardSeconds * 1000L)
+    }
+
+    /** Rotates vault preference and app-private backup keys on a background thread. */
+    fun rotateVaultKeys(onResult: (Boolean, String) -> Unit) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { KeyRotation.rotateAll(app) }.getOrElse { error ->
+                    KeyRotation.Result(false, error.message ?: "Key rotation failed.")
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // Android may block background clipboard writes; the guard is best-effort.
             }
+            if (result.ok) {
+                val now = System.currentTimeMillis()
+                lastKeyRotationMs = now
+                writePrefs { putLong(TelaPrefs.KEY_LAST_KEY_ROTATION_MS, now) }
+            }
+            onResult(result.ok, result.message)
         }
     }
 
@@ -866,6 +985,15 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Point-in-time security posture shown on the Settings health dashboard. */
     fun securityChecks(): List<SecurityCheck> = buildList {
+        val app = getApplication<Application>()
+        val nowMs = System.currentTimeMillis()
+        val latestBackupMs = runCatching { BackupCodec.latestBackupFile(app)?.lastModified() ?: 0L }
+            .getOrDefault(0L)
+        val backupAgeDays = if (latestBackupMs > 0L) {
+            ((nowMs - latestBackupMs) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
+        } else {
+            -1L
+        }
         add(
             SecurityCheck(
                 title = "App lock",
@@ -876,6 +1004,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     "Messages are visible without a PIN."
                 },
                 fixLabel = if (appLockEnabled) null else "Turn on",
+            ),
+        )
+        add(
+            SecurityCheck(
+                title = "Lock on minimize",
+                ok = appLockEnabled && lockOnMinimize,
+                detail = when {
+                    !appLockEnabled -> "Available once app lock is on."
+                    lockOnMinimize -> "Tela locks the moment you leave it."
+                    else -> "Tela waits for your auto-lock delay before locking."
+                },
+                fixLabel = if (appLockEnabled && !lockOnMinimize) "Turn on" else null,
             ),
         )
         add(
@@ -902,16 +1042,45 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 fixLabel = if (hideOtpOnLockScreen) null else "Turn on",
             ),
         )
+        val previewOverrides = categoryPreviewModes.size + threadPreviewModes.size
+        val securedConversations = securedThreadIds.size
+        val previewProtected = hideNotificationContent || securedConversations > 0 || previewOverrides > 0
+        add(
+            SecurityCheck(
+                title = "Notification previews",
+                ok = previewProtected,
+                detail = if (previewProtected) {
+                    "Previews are limited by your default, $securedConversations secured " +
+                        "conversation${if (securedConversations == 1) "" else "s"} and $previewOverrides override${if (previewOverrides == 1) "" else "s"}."
+                } else {
+                    "Message text can appear in notifications for every conversation."
+                },
+                fixLabel = if (previewProtected) null else "Hide text",
+            ),
+        )
         add(
             SecurityCheck(
                 title = "Clipboard OTP guard",
                 ok = clipboardGuardEnabled,
                 detail = if (clipboardGuardEnabled) {
-                    "Copied one-time codes clear automatically."
+                    "Copied one-time codes clear after ${clipboardGuardSeconds}s." +
+                        if (clearMessageClipboard) " Copied message text clears too." else ""
                 } else {
                     "Copied OTPs stay on the clipboard."
                 },
                 fixLabel = if (clipboardGuardEnabled) null else "Turn on",
+            ),
+        )
+        add(
+            SecurityCheck(
+                title = "Clear clipboard on leave",
+                ok = clearClipboardOnExit,
+                detail = if (clearClipboardOnExit) {
+                    "Leaving Tela clears the clipboard (best effort)."
+                } else {
+                    "Copied text can stay on the clipboard after you leave Tela."
+                },
+                fixLabel = if (clearClipboardOnExit) null else "Turn on",
             ),
         )
         add(
@@ -931,7 +1100,12 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 title = "Encrypted backup",
                 ok = lastBackupLabel != null,
                 detail = if (lastBackupLabel != null) {
-                    "Latest backup ($lastBackupLabel) is encrypted."
+                    val age = when (backupAgeDays) {
+                        0L -> "from today"
+                        1L -> "1 day old"
+                        else -> "$backupAgeDays days old"
+                    }
+                    "Latest backup ($lastBackupLabel) is encrypted and $age."
                 } else {
                     "No encrypted backup saved yet."
                 },
@@ -963,6 +1137,39 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                     backupLastRun <= 0L -> "Scheduled backups are on but have not run yet."
                     backupFresh -> "Encrypted backup every $backupInterval days; last run ${scheduledBackupLastRunLabel()}."
                     else -> "Last scheduled backup is older than expected; open Tela to catch up."
+                },
+            ),
+        )
+        val lastUpdateCheck = prefLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
+        val updateAgeDays = if (lastUpdateCheck > 0L) {
+            ((nowMs - lastUpdateCheck) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
+        } else {
+            -1L
+        }
+        add(
+            SecurityCheck(
+                title = "Update status",
+                ok = lastUpdateCheck > 0L && updateAgeDays <= 7L,
+                detail = when {
+                    lastUpdateCheck <= 0L -> "Updates have not been checked on this phone yet."
+                    updateAgeDays <= 7L -> "Current build ${BuildConfig.VERSION_NAME}; updates checked $updateAgeDays day(s) ago."
+                    else -> "Last update check was $updateAgeDays days ago. Check for updates in Settings."
+                },
+            ),
+        )
+        val unlockLog = failedUnlockLog
+        val lastAttempt = unlockLog.lastEntry?.timestampMs?.let {
+            SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(it))
+        }
+        add(
+            SecurityCheck(
+                title = "Failed unlock attempts",
+                ok = unlockLog.total == 0,
+                detail = if (unlockLog.total == 0) {
+                    "No failed unlock attempts are recorded on this phone."
+                } else {
+                    "${unlockLog.total} failed unlock attempt${if (unlockLog.total == 1) "" else "s"} " +
+                        "recorded locally${if (lastAttempt != null) "; last $lastAttempt" else ""}."
                 },
             ),
         )
@@ -1366,15 +1573,17 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         }
         activeConversationId = null
         clipboardClearJob?.cancel()
+        clearClipboardBestEffort()
         runCatching {
-            val clipboard = getApplication<Application>()
-                .getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+            val manager = getApplication<Application>()
+                .getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            manager?.cancelAll()
         }
         isLocked = true
         categoryUnlocked = emptySet()
+        ledgerUnlocked = false
         unlockError = null
-        actionNotice = "Tela locked."
+        actionNotice = "Tela locked. Clipboard cleared and notifications hidden."
     }
 
     // Flow history
@@ -2100,6 +2309,18 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         isLocked = false
         unlockError = null
         autoLockMinutes = 0
+        lockOnMinimize = false
+        lockOnNotificationOpen = false
+        clearClipboardOnExit = false
+        clearMessageClipboard = false
+        clipboardGuardEnabled = true
+        clipboardGuardSeconds = 60
+        lastKeyRotationMs = 0L
+        categoryPreviewModes = emptyMap()
+        threadPreviewModes = emptyMap()
+        failedUnlockLog = FailedUnlockLog.Log(0, emptyList())
+        ledgerLockEnabled = false
+        ledgerUnlocked = false
         lastBackgroundAt = 0L
         autoDeleteOtpMinutes = 0
         quietHoursEnabled = false
@@ -2283,7 +2504,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun handleIntentRequest(request: TelaIntentRequest) {
         if (request.emergencyLock) {
-            consumePendingEmergencyLock()
+            writePrefs { remove(TelaPrefs.KEY_EMERGENCY_LOCK_PENDING) }
+            emergencyLock()
             return
         }
         val otp = request.copyOtp
@@ -2294,6 +2516,9 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 copyOtpToClipboard(otp)
             }
             return
+        }
+        if (request.fromNotification && lockOnNotificationOpen && appLockEnabled && !isLocked) {
+            lockNow()
         }
         selectedTab = TelaTab.MESSAGES
         val threadId = request.threadId
@@ -2406,6 +2631,58 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         lockedCategories = runCatching { PerCategoryLockStore.lockedCategories(app) }.getOrDefault(emptySet())
         hiddenThreadIds = runCatching { HiddenThreadStore.hiddenThreadIds(app) }.getOrDefault(emptySet())
+        threadPreviewModes = runCatching { PreviewMaskStore.threadModes(app) }.getOrDefault(emptyMap())
+        categoryPreviewModes = runCatching { PreviewMaskStore.categoryModes(app) }.getOrDefault(emptyMap())
+        failedUnlockLog = runCatching { FailedUnlockLog.read(app) }
+            .getOrDefault(FailedUnlockLog.Log(0, emptyList()))
+        ledgerLockEnabled = runCatching { LedgerLockStore.isEnabled(app) }.getOrDefault(false)
+    }
+
+    fun threadPreviewMode(threadId: Long?): PreviewMode =
+        threadId?.let { threadPreviewModes[it] } ?: PreviewMode.DEFAULT
+
+    fun setThreadPreviewMode(threadId: Long?, mode: PreviewMode) {
+        if (threadId == null || threadId <= 0L) return
+        val app = getApplication<Application>()
+        runCatching { PreviewMaskStore.setThreadMode(app, threadId, mode) }
+        threadPreviewModes = runCatching { PreviewMaskStore.threadModes(app) }.getOrDefault(threadPreviewModes)
+        actionNotice = when (mode) {
+            PreviewMode.DEFAULT -> "Notification preview follows your default settings."
+            PreviewMode.SENDER_ONLY -> "Notifications for this conversation show the sender only."
+            PreviewMode.HIDDEN -> "Notifications for this conversation hide the sender and text."
+        }
+    }
+
+    fun categoryPreviewMode(category: TelaCategory): PreviewMode =
+        categoryPreviewModes[category] ?: PreviewMode.DEFAULT
+
+    fun setCategoryPreviewMode(category: TelaCategory, mode: PreviewMode) {
+        val app = getApplication<Application>()
+        runCatching { PreviewMaskStore.setCategoryMode(app, category, mode) }
+        categoryPreviewModes = runCatching { PreviewMaskStore.categoryModes(app) }.getOrDefault(categoryPreviewModes)
+        actionNotice = when (mode) {
+            PreviewMode.DEFAULT -> "${category.label} previews follow your default settings."
+            PreviewMode.SENDER_ONLY -> "${category.label} notifications show the sender only."
+            PreviewMode.HIDDEN -> "${category.label} notifications hide the sender and text."
+        }
+    }
+
+    fun clearFailedUnlockLog() {
+        val app = getApplication<Application>()
+        runCatching { FailedUnlockLog.clear(app) }
+        failedUnlockLog = FailedUnlockLog.Log(0, emptyList())
+        actionNotice = "Failed unlock log cleared."
+    }
+
+    private fun recordFailedUnlock(method: String) {
+        val app = getApplication<Application>()
+        runCatching { FailedUnlockLog.record(app, method) }
+        failedUnlockLog = runCatching { FailedUnlockLog.read(app) }.getOrDefault(failedUnlockLog)
+    }
+
+    /** Records a biometric mismatch reported by the lock screen or a sensitive-action prompt. */
+    fun reportBiometricFailure() {
+        recordFailedUnlock("biometric")
     }
 
     fun setCategoryLocked(category: TelaCategory, locked: Boolean) {
@@ -2436,8 +2713,46 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     /** Verifies the app-lock PIN before revealing a locked category. */
     fun unlockCategory(category: TelaCategory, pin: String): Boolean {
         val ok = runCatching { AppLockStore.verifyPin(getApplication(), pin) }.getOrDefault(false)
-        if (ok) categoryUnlocked = categoryUnlocked + category
+        if (ok) {
+            categoryUnlocked = categoryUnlocked + category
+        } else {
+            recordFailedUnlock("category")
+        }
         return ok
+    }
+
+    // ---- Ledger privacy lock ----
+
+    /** True when the Ledger lock is on and the Ledger still needs this session's unlock. */
+    fun isLedgerLocked(): Boolean =
+        appLockEnabled && ledgerLockEnabled && !ledgerUnlocked
+
+    fun updateLedgerLock(enabled: Boolean) {
+        val app = getApplication<Application>()
+        runCatching { LedgerLockStore.setEnabled(app, enabled) }
+        ledgerLockEnabled = enabled
+        if (!enabled) ledgerUnlocked = false
+        actionNotice = if (enabled) {
+            "Ledger locked. Opening it will ask for your app-lock PIN."
+        } else {
+            "Ledger lock turned off."
+        }
+    }
+
+    /** Verifies the app-lock PIN (or a biometric/device credential) to open the Ledger. */
+    fun unlockLedger(pin: String): Boolean {
+        val ok = runCatching { AppLockStore.verifyPin(getApplication(), pin) }.getOrDefault(false)
+        if (ok) {
+            ledgerUnlocked = true
+        } else {
+            recordFailedUnlock("ledger")
+        }
+        return ok
+    }
+
+    /** Called after a successful biometric or device-credential unlock of the Ledger. */
+    fun unlockLedgerWithCredential() {
+        ledgerUnlocked = true
     }
 
     // ---- Clipboard vault ----

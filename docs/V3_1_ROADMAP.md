@@ -10,9 +10,14 @@
 > category. `3.1.0-alpha03` ships UI refresh pass 1: denser inbox rows, system contact
 > photo avatars, sticky day separators, a full-screen zoomable MMS photo viewer with
 > share/save, quick-reply strip and emoji row in the composer, and an unread badge on
-> the Messages tab. The rest of section 2 (two-pane, settings search/reorg, customisable
-> inbox, empty-state/onboarding refresh, accent theming, motion) and the remaining
-> sections are still planned, not started. This is the next minor after `3.0.x`. It picks up
+> the Messages tab. `3.1.0-alpha04` ships the section 3 security core: secure key
+> rotation, lock-on-minimize and lock-on-notification-open timing, per-category and
+> per-conversation notification preview masking, a Ledger privacy lock, re-auth for
+> sensitive actions, clipboard lifecycle controls, a panic lock notification action,
+> a count-only failed-unlock log and an expanded Security health dashboard. The rest
+> of section 2 (two-pane, settings search/reorg, customisable inbox, empty-state/
+> onboarding refresh, accent theming, motion), the section 3 duress PIN, and the
+> remaining sections are still planned, not started. This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update
 > flow, a fresher UI, deeper security and powerful "select to delete" — into a concrete
@@ -87,6 +92,18 @@ behind a nicer screen.
 ---
 
 ## 3. Security and privacy 3.1 (Tela Vault) — Effort: L
+
+> **Status:** shipped in `3.1.0-alpha04` except the duress / secondary PIN, which
+> stays planned pending careful design. Shipped: biometric/PIN re-auth for sensitive
+> actions (backup export/import, PIN change/disable, key rotation; locked threads
+> already gated, Ledger now gated by its own lock), app-lock timing controls
+> (lock on minimize, lock when a notification opens), secure key rotation with
+> alias-tracked envelopes, per-thread and per-category notification preview masking
+> plus recents/screenshot blocking for hidden conversations, clipboard lifecycle
+> controls (manual clear, clear message text, clear on leave), redacted sharing
+> (OTP + long digit runs), the panic lock notification action, the count-only
+> break-in log and Security Health 3.0. The passphrase-protected `.tela` export was
+> already first-class in Backup and Clean Slate.
 
 Builds on the existing app lock, `SecureStore`, `PrivacyLocks`, encrypted backups and
 screenshot protection.

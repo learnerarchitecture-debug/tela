@@ -233,6 +233,11 @@ fun AppLockScreen(viewModel: TelaViewModel) {
                                     ) {
                                         viewModel.reportUnlockError(errString.toString())
                                     }
+
+                                    override fun onAuthenticationFailed() {
+                                        viewModel.reportBiometricFailure()
+                                        viewModel.reportUnlockError("Fingerprint or face not recognised.")
+                                    }
                                 },
                             )
                             val promptInfo = BiometricPrompt.PromptInfo.Builder()
@@ -271,7 +276,7 @@ fun AppLockScreen(viewModel: TelaViewModel) {
     }
 }
 
-private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+internal tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
     is FragmentActivity -> this
     is ContextWrapper -> baseContext.findFragmentActivity()
     else -> null

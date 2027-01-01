@@ -4,6 +4,80 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0-alpha04] - 2027-01-01
+
+Security and privacy core (Tela Vault): secure key rotation, app-lock timing
+controls, per-category and per-conversation notification preview masking, a
+Ledger privacy lock, re-authentication for sensitive actions, clipboard
+lifecycle controls, a panic lock action on notifications, a local failed-unlock
+log and an expanded Security health dashboard. Real on-device SMS is unchanged.
+Everything runs on the phone; 0 sent to cloud by Tela.
+
+### Added
+
+- **Secure key rotation.** Settings > Privacy & security > "Vault key rotation"
+  re-encrypts every value in Tela's encrypted store, and every device-bound
+  backup saved inside the app, under a fresh Android Keystore key. The active
+  key alias is recorded beside the data; each backup envelope records the key
+  that sealed it, so an interrupted rotation never leaves a local backup
+  unreadable. If anything cannot be read or the commit fails, nothing changes.
+  Backups exported outside the app without a passphrase will stop opening after
+  rotation; the confirmation dialog says so. Passphrase-protected backups are
+  unaffected.
+- **App-lock timing controls.** "Lock on minimize" locks Tela the moment you
+  leave it; "Lock when a notification opens Tela" asks for your PIN when you
+  tap a message notification from outside the app. Both sit next to the
+  existing auto-lock delay (instant / 1 / 5 / 15 minutes).
+- **Notification preview masking.** Per category and per conversation choices:
+  default (follow the global hide-content setting), sender only (name, never
+  text) or hidden (only "Tela" and "New message", and the notification is
+  hidden entirely on the lock screen). A secured conversation defaults to
+  sender-only. Hidden-preview conversations also block recents and screenshot
+  previews while open. Hidden notifications skip the inline reply and OTP-copy
+  actions so they cannot leak the sender or code.
+- **Ledger privacy lock.** An encrypted toggle in Settings > Privacy locks:
+  opening the Ledger tab then asks for the app-lock PIN, with an optional
+  fingerprint/face path. The unlock lasts until Tela locks again.
+- **Re-authentication for sensitive actions.** Backup export, backup import,
+  changing or turning off the PIN and key rotation ask for the app-lock PIN or
+  fingerprint/face when app lock is on. When no screen lock exists at all, the
+  dialog says so plainly instead of pretending to verify.
+- **Clipboard lifecycle controls.** "Clear copied message text" wipes message
+  text copied from a conversation after the OTP-guard delay; "Clear clipboard
+  when leaving Tela" empties the system clipboard on background (best effort);
+  a "Clear clipboard now" button clears it immediately.
+- **Panic action on notifications.** Message notifications gain a "Lock Tela"
+  action (when app lock is on): one tap locks Tela, closes the open
+  conversation, clears the clipboard and cancels Tela's notifications. The
+  Quick Settings tile keeps working as before.
+- **Failed unlock attempts log.** Wrong PINs (lock screen, category gate,
+  Ledger gate, sensitive-action prompts) and biometric mismatches are recorded
+  in encrypted storage as counts and times only - never what was typed. The
+  log is shown in Security health and in Settings, and can be cleared.
+- **Security health expansion.** The dashboard now also covers lock-on-minimize
+  state, notification preview exposure, clear-clipboard-on-leave, backup
+  freshness (age of the latest encrypted backup), update-check recency and
+  failed unlock attempts.
+- **Tests.** Unit tests for preview resolution and masking encode/decode,
+  failed-unlock log codec, key-alias rotation and backup key aliases; 348 total
+  unit tests passing.
+
+### Changed
+
+- Conversation export redaction now masks long digit runs (account/card
+  numbers keep only their last four digits) in addition to OTP codes; amount
+  figures are never treated as OTPs.
+- Emergency/panic lock now also cancels Tela's notifications, not just the
+  clipboard and the open conversation.
+- `versionCode` 22 -> 23, `versionName` `3.1.0-alpha03` -> `3.1.0-alpha04`.
+
+### Not in this release (honest status)
+
+- Duress / secondary PIN: still planned, needs careful design; not shipped.
+- Incoming MMS retrieval, on-device translation and Wear OS remain planned.
+- MMS status stays carrier-dependent (Sent / Failed only); no Delivered or
+  Read is ever shown.
+
 ## [3.1.0-alpha03] - 2027-01-01
 
 UI refresh pass 1: denser inbox rows, system contact photos as avatars, sticky

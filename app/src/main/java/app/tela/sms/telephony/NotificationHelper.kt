@@ -18,6 +18,10 @@ import app.tela.sms.data.OtpExtractor
 import app.tela.sms.data.ShieldDigest
 import app.tela.sms.data.ShieldDigestStats
 import app.tela.sms.data.TelaCategory
+import app.tela.sms.security.AppLockStore
+import app.tela.sms.security.PreviewMaskStore
+import app.tela.sms.security.PreviewMode
+import app.tela.sms.security.PreviewPolicy
 
 /** Real incoming SMS/MMS notifications with OTP and preview masking controls. */
 object NotificationHelper {
@@ -120,12 +124,19 @@ object NotificationHelper {
     ) {
         if (!TelephonyPermissions.canPostNotifications(context)) return
         ensureChannels(context)
-        val title = contactName?.takeIf { it.isNotBlank() } ?: address.ifBlank { "New message" }
-        val privateText = when {
-            hideContent -> "New message"
-            body.isBlank() -> "New message"
-            else -> body
-        }
+        val rawTitle = contactName?.takeIf { it.isNotBlank() } ?: address.ifBlank { "New message" }
+        // Per-thread and per-category preview masking, with secured threads defaulting
+        // to sender-only. Resolution is local and failure-isolated so a damaged
+        // preference can never drop the notification.
+        val previewMode = runCatching {
+            val threadMode = PreviewMaskStore.threadModes(context)[threadId]
+            val categoryMode = PreviewMaskStore.categoryModes(context)[category]
+            val secured = threadId in ThreadPrefs.securedThreadIds(context)
+            PreviewPolicy.effectiveMode(threadMode, categoryMode, secured)
+        }.getOrDefault(PreviewMode.DEFAULT)
+        val copy = PreviewPolicy.resolve(previewMode, rawTitle, body, hideContent)
+        val title = copy.title
+        val privateText = copy.body
         val contentIntent = openThreadPendingIntent(context, threadId)
 
         // Modern conversational notification (MessagingStyle): the message renders as a chat
@@ -137,7 +148,9 @@ object NotificationHelper {
             .build()
         val senderPerson = Person.Builder()
             .setName(title)
-            .setKey(address.ifBlank { title })
+            .setKey(
+                if (previewMode == PreviewMode.HIDDEN) "tela-hidden-$threadId" else address.ifBlank { title },
+            )
             .setImportant(true)
             .build()
         val conversation = NotificationCompat.MessagingStyle(conversationUser)
@@ -155,17 +168,29 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(
+                if (copy.hideEntirelyOnLockScreen) {
+                    NotificationCompat.VISIBILITY_SECRET
+                } else {
+                    NotificationCompat.VISIBILITY_PRIVATE
+                },
+            )
             .setWhen(timestamp)
             .setShowWhen(true)
 
-        if (maskOtpOnLockScreen && category == TelaCategory.OTP) {
-            val maskedText = if (hideContent) "New message" else "New verification code"
+        val needsPublicVersion = !copy.hideEntirelyOnLockScreen &&
+            (previewMode == PreviewMode.SENDER_ONLY || (maskOtpOnLockScreen && category == TelaCategory.OTP))
+        if (needsPublicVersion) {
+            val publicText = if (maskOtpOnLockScreen && category == TelaCategory.OTP) {
+                "New verification code"
+            } else {
+                copy.lockBody ?: "New message"
+            }
             val publicVersion = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
                 .setSmallIcon(R.drawable.ic_stat_tela)
                 .setColor(BRAND_INDIGO)
-                .setContentTitle(title)
-                .setContentText(maskedText)
+                .setContentTitle(copy.lockTitle ?: rawTitle)
+                .setContentText(publicText)
                 .setContentIntent(contentIntent)
                 .setAutoCancel(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -176,7 +201,11 @@ object NotificationHelper {
 
         // OTP one-tap copy: opens Tela so the clipboard write happens in the foreground
         // (Android 10+ blocks background clipboard access) and arms the clipboard guard.
-        val otpCode = if (category == TelaCategory.OTP) OtpExtractor.codeFrom(body) else null
+        val otpCode = if (category == TelaCategory.OTP && previewMode != PreviewMode.HIDDEN) {
+            OtpExtractor.codeFrom(body)
+        } else {
+            null
+        }
         if (otpCode != null) {
             val copyIntent = Intent(context, MainActivity::class.java).apply {
                 action = TelaIntentRouter.ACTION_COPY_OTP
@@ -201,7 +230,7 @@ object NotificationHelper {
         // Inline reply: only real phone numbers with personal messages get a reply box.
         // Company/service senders (DLT headers, OTP, transactions, promotions, spam,
         // fraud) never show it, so users cannot accidentally text a sender ID.
-        if (InlineReplyPolicy.canReply(address, category)) {
+        if (previewMode != PreviewMode.HIDDEN && InlineReplyPolicy.canReply(address, category)) {
             val replyIntent = Intent(context, NotificationReplyReceiver::class.java).apply {
                 action = NotificationReplyReceiver.ACTION_NOTIF_REPLY
                 putExtra(NotificationReplyReceiver.EXTRA_ADDRESS, address)
@@ -275,6 +304,28 @@ object NotificationHelper {
                         address,
                         body,
                     ),
+                ),
+            )
+        }
+
+        // Panic / shred quick action: tapping it opens Tela straight into the lock
+        // screen, clears the clipboard and cancels Tela's notifications.
+        if (runCatching { AppLockStore.isEnabled(context) }.getOrDefault(false)) {
+            val lockIntent = Intent(context, MainActivity::class.java).apply {
+                action = TelaIntentRouter.ACTION_EMERGENCY_LOCK
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val lockPending = PendingIntent.getActivity(
+                context,
+                notificationId(threadId) * 43 + 13,
+                lockIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.ic_stat_tela,
+                    "Lock Tela",
+                    lockPending,
                 ),
             )
         }
@@ -594,6 +645,7 @@ object NotificationHelper {
         val intent = Intent(context, MainActivity::class.java).apply {
             action = "app.tela.sms.action.OPEN_THREAD"
             putExtra(TelaIntentRouter.EXTRA_OPEN_THREAD_ID, threadId)
+            putExtra(TelaIntentRouter.EXTRA_FROM_NOTIFICATION, true)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         return PendingIntent.getActivity(

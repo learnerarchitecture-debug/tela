@@ -63,6 +63,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -72,6 +75,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import app.tela.sms.data.Conversation
 import app.tela.sms.data.TelaTab
+import app.tela.sms.security.PreviewMode
 import app.tela.sms.ui.chat.ConversationScreen
 import app.tela.sms.ui.inbox.InboxScreen
 import app.tela.sms.ui.trash.TrashScreen
@@ -79,6 +83,7 @@ import app.tela.sms.ui.launch.TelaLaunchScreen
 import app.tela.sms.ui.ledger.LedgerScreen
 import app.tela.sms.ui.onboarding.OnboardingScreen
 import app.tela.sms.ui.security.AppLockScreen
+import app.tela.sms.ui.security.findFragmentActivity
 import app.tela.sms.ui.settings.SettingsScreen
 import app.tela.sms.ui.shield.ShieldScreen
 import app.tela.sms.telephony.TelephonyRepository
@@ -130,6 +135,12 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
         val activeSecured = viewModel.conversations
             .firstOrNull { it.id == viewModel.activeConversationId }
             ?.let { viewModel.isConversationSecured(it) } ?: false
+        // Conversations whose notification preview is set to "hidden" also block
+        // recents/screenshot previews while they are open.
+        val activePreviewHidden = viewModel.conversations
+            .firstOrNull { it.id == viewModel.activeConversationId }
+            ?.threadId
+            ?.let { viewModel.threadPreviewMode(it) == PreviewMode.HIDDEN } ?: false
 
         // Light icons on the dark launch screen; theme-aware icons everywhere else.
         SideEffect {
@@ -143,7 +154,7 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
         // App lock: block screenshots/recents previews and obscured-window taps while locked.
         SideEffect {
             val window = view.context.findActivity()?.window ?: return@SideEffect
-            if (viewModel.appLockEnabled || activeSecured) {
+            if (viewModel.appLockEnabled || activeSecured || activePreviewHidden) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -268,6 +279,11 @@ private fun TelaMain(viewModel: TelaViewModel) {
                         { viewModel.toggleHiddenThread(threadId) }
                     },
                     onOtpCopied = { code -> viewModel.onOtpCopied(code) },
+                    onMessageTextCopied = { viewModel.onMessageTextCopied() },
+                    notificationPreviewMode = viewModel.threadPreviewMode(conversation.threadId),
+                    onNotificationPreviewModeChange = { mode ->
+                        viewModel.setThreadPreviewMode(conversation.threadId, mode)
+                    },
                     isArchived = viewModel.isConversationArchived(conversation),
                     onToggleArchive = { viewModel.toggleArchiveConversation(conversation.id) },
                     contactDnd = viewModel.contactDnd(conversation.address),
@@ -410,6 +426,137 @@ private fun CategoryLockGate(
     }
 }
 
+/**
+ * Ledger privacy gate: asks for the app-lock PIN (or fingerprint/face when the
+ * phone supports it) before showing Ledger transactions. The unlock lasts until
+ * Tela locks again.
+ */
+@Composable
+private fun LedgerLockGate(viewModel: TelaViewModel) {
+    val scheme = MaterialTheme.colorScheme
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
+    val canUseBiometric = remember(context) {
+        BiometricManager.from(context)
+            .canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = scheme.background,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AccountBalanceWallet,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Ledger is locked",
+                style = MaterialTheme.typography.titleLarge,
+                color = scheme.onBackground,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Enter your Tela app-lock PIN to see your transactions. The unlock lasts until Tela locks again.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(
+                value = pin,
+                onValueChange = { value ->
+                    pin = value.filter(Char::isDigit).take(8)
+                    error = null
+                },
+                label = { Text("App-lock PIN") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            error?.let { message ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.error,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(
+                onClick = {
+                    if (viewModel.unlockLedger(pin)) {
+                        pin = ""
+                        error = null
+                    } else {
+                        error = "Incorrect PIN."
+                        pin = ""
+                    }
+                },
+                enabled = pin.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Unlock Ledger")
+            }
+            if (canUseBiometric && activity != null) {
+                Spacer(Modifier.height(10.dp))
+                TextButton(
+                    onClick = {
+                        val prompt = BiometricPrompt(
+                            activity,
+                            ContextCompat.getMainExecutor(activity),
+                            object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(
+                                    result: BiometricPrompt.AuthenticationResult,
+                                ) {
+                                    viewModel.unlockLedgerWithCredential()
+                                }
+
+                                override fun onAuthenticationError(
+                                    errorCode: Int,
+                                    errString: CharSequence,
+                                ) {
+                                    error = errString.toString()
+                                }
+
+                                override fun onAuthenticationFailed() {
+                                    viewModel.reportBiometricFailure()
+                                    error = "Fingerprint or face not recognised."
+                                }
+                            },
+                        )
+                        prompt.authenticate(
+                            BiometricPrompt.PromptInfo.Builder()
+                                .setTitle("Unlock Ledger")
+                                .setSubtitle("Use your fingerprint or face to open the Ledger")
+                                .setNegativeButtonText("Use PIN")
+                                .setAllowedAuthenticators(
+                                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                        BiometricManager.Authenticators.BIOMETRIC_WEAK,
+                                )
+                                .build(),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Use fingerprint / face")
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MainTabs(
     viewModel: TelaViewModel,
@@ -461,7 +608,11 @@ private fun MainTabs(
                         viewModel.openConversation(id)
                     },
                 )
-                TelaTab.LEDGER -> LedgerScreen(viewModel = viewModel)
+                TelaTab.LEDGER -> if (viewModel.isLedgerLocked()) {
+                    LedgerLockGate(viewModel = viewModel)
+                } else {
+                    LedgerScreen(viewModel = viewModel)
+                }
                 TelaTab.SETTINGS -> SettingsScreen(viewModel = viewModel, smsActions = smsActions)
             }
         }

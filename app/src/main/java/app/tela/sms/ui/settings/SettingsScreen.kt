@@ -91,6 +91,7 @@ import app.tela.sms.R
 import app.tela.sms.data.CleanSlateScope
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.ThemeMode
+import app.tela.sms.security.PreviewMode
 import app.tela.sms.telephony.QuickReplyStore
 import app.tela.sms.telephony.QuietHours
 import app.tela.sms.telephony.ScheduledBackup
@@ -98,6 +99,8 @@ import app.tela.sms.ui.SmsSetupActions
 import app.tela.sms.ui.SmsSetupCard
 import app.tela.sms.ui.TelaViewModel
 import app.tela.sms.ui.components.TelaIconTile
+import app.tela.sms.ui.security.SensitiveAuthHost
+import app.tela.sms.ui.security.SensitiveAuthRequest
 import app.tela.sms.ui.theme.TelaSaffron
 import app.tela.sms.ui.theme.TelaSignal
 import kotlinx.coroutines.launch
@@ -117,6 +120,21 @@ fun SettingsScreen(
     var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
     var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var showImportPassphraseDialog by remember { mutableStateOf(false) }
+    var sensitiveAuth by remember { mutableStateOf<SensitiveAuthRequest?>(null) }
+
+    // Sensitive actions (backup export/import, PIN changes, key rotation) wait for
+    // a PIN / fingerprint re-auth when app lock is on; otherwise they run directly.
+    fun runSensitive(title: String, message: String, action: () -> Unit) {
+        if (viewModel.appLockEnabled) {
+            sensitiveAuth = SensitiveAuthRequest(
+                title = title,
+                message = message,
+                onAuthenticated = action,
+            )
+        } else {
+            action()
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
@@ -320,9 +338,24 @@ fun SettingsScreen(
                     SecuritySection(
                         viewModel = viewModel,
                         onEnablePin = { pinDialog = PinDialog.ENABLE },
-                        onChangePin = { pinDialog = PinDialog.CHANGE },
-                        onDisablePin = { pinDialog = PinDialog.DISABLE },
+                        onChangePin = {
+                            runSensitive(
+                                title = "Change app-lock PIN",
+                                message = "Confirm it is you before changing your PIN.",
+                                action = { pinDialog = PinDialog.CHANGE },
+                            )
+                        },
+                        onDisablePin = {
+                            runSensitive(
+                                title = "Turn off app lock",
+                                message = "Confirm it is you before turning off the lock on your messages.",
+                                action = { pinDialog = PinDialog.DISABLE },
+                            )
+                        },
                         onManageSenders = { showSenderManager = true },
+                        requestSensitive = { title, message, action ->
+                            runSensitive(title, message, action)
+                        },
                     )
                     SecurityHealthCard(
                         viewModel = viewModel,
@@ -337,8 +370,20 @@ fun SettingsScreen(
             item(key = "backup") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     BackupCard(
-                        onExport = { showExportPassphraseDialog = true },
-                        onImport = { importLauncher.launch(arrayOf("*/*")) },
+                        onExport = {
+                            runSensitive(
+                                title = "Export encrypted backup",
+                                message = "Confirm it is you before exporting your conversations to a file.",
+                                action = { showExportPassphraseDialog = true },
+                            )
+                        },
+                        onImport = {
+                            runSensitive(
+                                title = "Import backup",
+                                message = "Confirm it is you before restoring messages into Tela.",
+                                action = { importLauncher.launch(arrayOf("*/*")) },
+                            )
+                        },
                     )
                     ScheduledBackupCard(viewModel = viewModel, showTitle = false)
                 }
@@ -505,6 +550,13 @@ fun SettingsScreen(
             mode = activePinDialog,
             viewModel = viewModel,
             onDismiss = { pinDialog = null },
+        )
+    }
+    sensitiveAuth?.let { request ->
+        SensitiveAuthHost(
+            viewModel = viewModel,
+            request = request,
+            onDismiss = { sensitiveAuth = null },
         )
     }
     if (showSenderManager) {
@@ -912,6 +964,75 @@ private fun PrivacyLocksSection(
             }
 
             SettingDivider()
+            Text(
+                text = "Notification previews",
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Choose how much each category's notifications may reveal. Individual conversations can override this from their menu.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            app.tela.sms.data.TelaCategory.entries.forEach { category ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = category.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PreviewMode.entries.forEach { mode ->
+                            SettingChip(
+                                label = when (mode) {
+                                    PreviewMode.DEFAULT -> "Default"
+                                    PreviewMode.SENDER_ONLY -> "Sender"
+                                    PreviewMode.HIDDEN -> "Hidden"
+                                },
+                                selected = viewModel.categoryPreviewMode(category) == mode,
+                                onClick = { viewModel.setCategoryPreviewMode(category, mode) },
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
+
+            SettingDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Lock Ledger",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Ask for your app-lock PIN or fingerprint before opening the Ledger tab. Needs app lock on.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = viewModel.ledgerLockEnabled,
+                    onCheckedChange = { viewModel.updateLedgerLock(it) },
+                    enabled = viewModel.appLockEnabled,
+                )
+            }
+            if (!viewModel.appLockEnabled) {
+                Text(
+                    text = "Turn on app lock above to use the Ledger lock.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            SettingDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1065,9 +1186,12 @@ private fun SecuritySection(
     onChangePin: () -> Unit,
     onDisablePin: () -> Unit,
     onManageSenders: () -> Unit,
+    requestSensitive: (String, String, () -> Unit) -> Unit = { _, _, action -> action() },
 ) {
     val scheme = MaterialTheme.colorScheme
     val lockOn = viewModel.appLockEnabled
+    var showRotateKeysDialog by remember { mutableStateOf(false) }
+    var rotatingKeys by remember { mutableStateOf(false) }
     Column {
         SettingsSectionTitle("Privacy & security")
         SettingsCard {
@@ -1137,6 +1261,24 @@ private fun SecuritySection(
                     )
                 }
             }
+            if (lockOn) {
+                SettingDivider()
+                ToggleRow(
+                    icon = Icons.Rounded.Lock,
+                    title = "Lock on minimize",
+                    subtitle = "Lock Tela the moment you leave it, instead of waiting for the delay above.",
+                    checked = viewModel.lockOnMinimize,
+                    onCheckedChange = viewModel::updateLockOnMinimize,
+                )
+                SettingDivider()
+                ToggleRow(
+                    icon = Icons.Rounded.Notifications,
+                    title = "Lock when a notification opens Tela",
+                    subtitle = "Ask for your PIN when you tap a message notification from outside Tela.",
+                    checked = viewModel.lockOnNotificationOpen,
+                    onCheckedChange = viewModel::updateLockOnNotificationOpen,
+                )
+            }
             SettingDivider()
             if (lockOn) {
                 Row(
@@ -1182,12 +1324,94 @@ private fun SecuritySection(
                 }
             }
             SettingDivider()
+            ToggleRow(
+                icon = Icons.Rounded.VisibilityOff,
+                title = "Clear copied message text",
+                subtitle = "Clear message text you copy from a conversation after the same delay.",
+                checked = viewModel.clearMessageClipboard,
+                onCheckedChange = viewModel::updateClearMessageClipboard,
+            )
+            SettingDivider()
+            ToggleRow(
+                icon = Icons.Rounded.VisibilityOff,
+                title = "Clear clipboard when leaving Tela",
+                subtitle = "Best-effort: empties the system clipboard each time you background or close Tela.",
+                checked = viewModel.clearClipboardOnExit,
+                onCheckedChange = viewModel::updateClearClipboardOnExit,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { viewModel.clearClipboardNow() }) {
+                    Text("Clear clipboard now")
+                }
+            }
+            SettingDivider()
             InfoRow(
                 icon = Icons.Rounded.Security,
                 title = "Tela Vault encryption",
                 subtitle = "Blocked and trusted senders, drafts, thread preferences, Shield learning, your PIN hash and Clean Slate backups are encrypted at rest with Android Keystore AES-256-GCM. Your SMS history stays in Android's system Telephony store, which Tela does not encrypt.",
                 pillText = "Active",
             )
+            SettingDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Vault key rotation",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = if (viewModel.lastKeyRotationMs > 0L) {
+                            "Re-encrypt every stored value and device-bound backup under a fresh Keystore key. " +
+                                "Last rotated: ${formatRotationTime(viewModel.lastKeyRotationMs)}."
+                        } else {
+                            "Re-encrypt every stored value and device-bound backup under a fresh Keystore key."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        requestSensitive(
+                            "Rotate vault keys",
+                            "Confirm it is you before rotating Tela's encryption keys.",
+                        ) { showRotateKeysDialog = true }
+                    },
+                ) {
+                    Text("Rotate")
+                }
+            }
+            SettingDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Failed unlock attempts",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = if (viewModel.failedUnlockLog.total == 0) {
+                            "No failed unlock attempts are recorded on this phone."
+                        } else {
+                            "${viewModel.failedUnlockLog.total} failed attempt${if (viewModel.failedUnlockLog.total == 1) "" else "s"} recorded locally. Only counts and times are kept, never what was typed."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                if (viewModel.failedUnlockLog.total > 0) {
+                    TextButton(onClick = { viewModel.clearFailedUnlockLog() }) {
+                        Text("Clear")
+                    }
+                }
+            }
             SettingDivider()
             CardNote(
                 "Blocked senders: ${viewModel.blockedSenderCount}  •  Trusted senders: ${viewModel.trustedSenderCount}.\n" +
@@ -1207,7 +1431,64 @@ private fun SecuritySection(
             }
         }
     }
+
+    if (showRotateKeysDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!rotatingKeys) showRotateKeysDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Rotate vault keys?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Tela will re-encrypt every value in its encrypted store, and every " +
+                            "device-bound backup saved inside the app, under a fresh Android Keystore key.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "Backups you exported outside the app without a passphrase will stop " +
+                            "opening after rotation. Passphrase-protected backups are unaffected.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "If anything cannot be read, nothing is changed.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !rotatingKeys,
+                    onClick = {
+                        rotatingKeys = true
+                        viewModel.rotateVaultKeys { ok, message ->
+                            rotatingKeys = false
+                            showRotateKeysDialog = false
+                            viewModel.showNotice(message)
+                        }
+                    },
+                ) {
+                    Text(if (rotatingKeys) "Rotating..." else "Rotate keys")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !rotatingKeys,
+                    onClick = { showRotateKeysDialog = false },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
+
+private fun formatRotationTime(epochMs: Long): String = runCatching {
+    java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.getDefault())
+        .format(java.util.Date(epochMs))
+}.getOrDefault("recently")
 
 @Composable
 private fun FlowSection(viewModel: TelaViewModel) {
@@ -2230,9 +2511,12 @@ private fun SecurityHealthCard(
                     onFix = {
                         when (check.title) {
                             "App lock" -> onEnableAppLock()
+                            "Lock on minimize" -> viewModel.updateLockOnMinimize(true)
                             "Hide notification content" -> viewModel.updateHideNotificationContent(true)
                             "Hide OTP on lock screen" -> viewModel.updateHideOtpOnLockScreen(true)
+                            "Notification previews" -> viewModel.updateHideNotificationContent(true)
                             "Clipboard OTP guard" -> viewModel.updateClipboardGuardEnabled(true)
+                            "Clear clipboard on leave" -> viewModel.updateClearClipboardOnExit(true)
                             "Tela Shield" -> viewModel.updateShieldEnabled(true)
                             "Screenshot protection" ->
                                 viewModel.applyScreenshotProtection(

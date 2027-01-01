@@ -40,10 +40,17 @@ object TelaPrefs {
 
     // App lock
     const val KEY_AUTO_LOCK_MINUTES = "app_lock_auto_minutes"
+    const val KEY_LOCK_ON_MINIMIZE = "app_lock_on_minimize"
+    const val KEY_LOCK_ON_NOTIFICATION_OPEN = "app_lock_on_notification_open"
 
     // Clipboard OTP guard (auto-clear copied one-time codes)
     const val KEY_CLIPBOARD_GUARD_ENABLED = "security_clipboard_guard_enabled"
     const val KEY_CLIPBOARD_GUARD_SECONDS = "security_clipboard_guard_seconds"
+    const val KEY_CLEAR_CLIPBOARD_ON_EXIT = "security_clear_clipboard_on_exit"
+    const val KEY_CLEAR_MESSAGE_CLIPBOARD = "security_clear_message_clipboard"
+
+    /** Last successful vault key rotation, epoch millis; 0 = never. */
+    const val KEY_LAST_KEY_ROTATION_MS = "security_last_key_rotation_ms"
 
     // v3.0 appearance
     const val KEY_DYNAMIC_COLOR = "appearance_dynamic_color"
