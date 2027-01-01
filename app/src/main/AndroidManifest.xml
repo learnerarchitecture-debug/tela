@@ -7,6 +7,8 @@
 
     <!-- Signed update channel: HTTPS only, with user-confirmed APK installation. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Read the active network type so Wi-Fi-only auto-downloads can wait for Wi-Fi. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Real SMS/MMS: Tela must be the default SMS app to read, send and delete. -->

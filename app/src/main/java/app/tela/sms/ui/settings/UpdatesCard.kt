@@ -18,12 +18,18 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,9 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tela.sms.BuildConfig
 import app.tela.sms.ui.TelaViewModel
+import app.tela.sms.updates.UpdateChannel
 import app.tela.sms.updates.UpdateManager
 import app.tela.sms.updates.UpdateRelease
 import app.tela.sms.updates.UpdateState
+import app.tela.sms.updates.WhatsNew
 import java.util.Locale
 
 /**
@@ -91,13 +99,18 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
             pillContainer = scheme.primaryContainer
             pillContent = scheme.onPrimaryContainer
         }
+        is UpdateState.Paused -> {
+            pillText = "Paused"
+            pillContainer = scheme.tertiaryContainer
+            pillContent = scheme.onTertiaryContainer
+        }
         is UpdateState.ReadyToInstall -> {
             pillText = "Ready to install"
             pillContainer = scheme.secondaryContainer
             pillContent = scheme.onSecondaryContainer
         }
         is UpdateState.Failed -> {
-            pillText = "Check failed"
+            pillText = if (state.release != null) "Download failed" else "Check failed"
             pillContainer = scheme.errorContainer
             pillContent = scheme.onErrorContainer
         }
@@ -115,7 +128,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Installed build ${BuildConfig.VERSION_NAME}",
+                    text = "Installed build ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -129,9 +142,9 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
         when (state) {
             UpdateState.Idle -> {
                 Text(
-                    text = "Tela checks its signed release channel for newer builds, downloads " +
-                        "them over HTTPS and hands them to Android's installer. Updates never " +
-                        "block the app from opening, and you always confirm the install.",
+                    text = "Tela checks its signed update channel for newer builds over HTTPS. " +
+                        "A new-release popup shows what changed, and Android always asks you to " +
+                        "confirm the install. Updates never block the app from opening.",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     lineHeight = 18.sp,
@@ -219,6 +232,16 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                     NoteBox(
                         text = state.note,
                         icon = Icons.Rounded.Warning,
+                        tint = scheme.tertiary,
+                        container = scheme.tertiaryContainer.copy(alpha = 0.5f),
+                    )
+                }
+                if (viewModel.updateWaitingForWifi) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    NoteBox(
+                        text = "Automatic downloads are set to Wi-Fi only. Waiting for Wi-Fi; " +
+                            "tap Download update to use mobile data now.",
+                        icon = Icons.Rounded.Wifi,
                         tint = scheme.tertiary,
                         container = scheme.tertiaryContainer.copy(alpha = 0.5f),
                     )
@@ -328,6 +351,101 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                         color = scheme.secondary,
                     )
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::pauseUpdateDownload,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Pause,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Pause")
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::cancelUpdateDownload,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            }
+
+            is UpdateState.Paused -> {
+                ReleaseSummary(state.release)
+                Spacer(modifier = Modifier.height(12.dp))
+                val progress = state.progress
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50)),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50)),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (state.totalBytes > 0L) {
+                        "Paused at ${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}."
+                    } else {
+                        "Paused at ${formatBytes(state.downloadedBytes)}."
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Resume continues from the saved part. Cancel removes the partial file.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    lineHeight = 18.sp,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = viewModel::resumeUpdateDownload,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(15.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Resume")
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::cancelUpdateDownload,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(15.dp),
+                    ) {
+                        Text("Cancel")
+                    }
+                }
             }
 
             is UpdateState.ReadyToInstall -> {
@@ -396,7 +514,7 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = viewModel::checkForUpdates,
+                    onClick = viewModel::retryUpdateDownload,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                 ) {
@@ -422,12 +540,99 @@ internal fun UpdatesCard(viewModel: TelaViewModel) {
         SettingDivider()
         ToggleRow(
             icon = Icons.Rounded.CloudDownload,
-            title = "Automatic updates",
-            subtitle = "Check at most every 6 hours and download newer builds. You can skip any " +
-                "version; Android still asks before installing.",
+            title = "Check for updates automatically",
+            subtitle = "Checks Tela's signed update channel at most every 6 hours and shows a calm " +
+                "popup when a newer build is available.",
+            checked = viewModel.autoCheckUpdates,
+            onCheckedChange = viewModel::updateAutoCheckSetting,
+        )
+        SettingDivider()
+        ToggleRow(
+            icon = Icons.Rounded.SystemUpdate,
+            title = "Download updates automatically",
+            subtitle = "Opt-in: fetches newer builds in the background so you can install with one " +
+                "tap. Android still asks before installing.",
             checked = viewModel.autoDownloadUpdates,
             onCheckedChange = viewModel::updateAutoDownloadSetting,
         )
+        if (viewModel.autoDownloadUpdates) {
+            Spacer(modifier = Modifier.height(8.dp))
+            ToggleRow(
+                icon = Icons.Rounded.Wifi,
+                title = "Wi-Fi only",
+                subtitle = "Wait for Wi-Fi before downloading automatically. Tapping Download update " +
+                    "yourself still works on mobile data.",
+                checked = viewModel.updateWifiOnly,
+                onCheckedChange = viewModel::updateWifiOnlySetting,
+            )
+        }
+        SettingDivider()
+        Text(
+            text = "Update channel",
+            style = MaterialTheme.typography.titleSmall,
+            color = scheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Stable offers final releases only. Early access also offers alpha and beta builds.",
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            UpdateChannel.entries.forEach { channel ->
+                val selected = viewModel.updateChannel == channel
+                FilterChip(
+                    selected = selected,
+                    onClick = { viewModel.selectUpdateChannel(channel) },
+                    label = { Text(channel.label) },
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = scheme.surfaceContainerLow,
+                        labelColor = scheme.onSurfaceVariant,
+                        selectedContainerColor = scheme.primary,
+                        selectedLabelColor = scheme.onPrimary,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = scheme.outlineVariant,
+                        selectedBorderColor = scheme.primary,
+                    ),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "${viewModel.updateChannel.description} You are on ${viewModel.updateChannel.label}.",
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+        )
+        SettingDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RowIcon(icon = Icons.Rounded.Info)
+            Spacer(modifier = Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "What's new",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Changes in Tela ${WhatsNew.baseVersion(BuildConfig.VERSION_NAME)}, " +
+                        "bundled so it works offline.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = viewModel::showWhatsNewFromSettings) {
+                Text("View")
+            }
+        }
         if (BuildConfig.DEBUG) {
             Spacer(modifier = Modifier.height(8.dp))
             NoteBox(

@@ -3,10 +3,14 @@ package app.tela.sms.updates
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import app.tela.sms.BuildConfig
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -35,6 +39,13 @@ data class UpdateRelease(
     val apkSize: Long,
     val apkDigest: String?,
     val apkIsDebug: Boolean = false,
+    val prerelease: Boolean = false,
+)
+
+/** Snapshot of the active network used to decide whether a background download may run. */
+data class UpdateNetworkStatus(
+    val available: Boolean,
+    val metered: Boolean,
 )
 
 sealed interface UpdateState {
@@ -59,11 +70,17 @@ sealed interface UpdateState {
         val totalBytes: Long,
     ) : UpdateState {
         val progress: Float?
-            get() = if (totalBytes > 0L) {
-                (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-            } else {
-                null
-            }
+            get() = progressOf(downloadedBytes, totalBytes)
+    }
+
+    /** The user paused a download; the partial file is kept so Resume continues it. */
+    data class Paused(
+        val release: UpdateRelease,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+    ) : UpdateState {
+        val progress: Float?
+            get() = progressOf(downloadedBytes, totalBytes)
     }
 
     data class ReadyToInstall(
@@ -72,8 +89,18 @@ sealed interface UpdateState {
         val needsInstallPermission: Boolean,
     ) : UpdateState
 
-    data class Failed(val message: String) : UpdateState
+    data class Failed(
+        val message: String,
+        val release: UpdateRelease? = null,
+    ) : UpdateState
 }
+
+private fun progressOf(downloadedBytes: Long, totalBytes: Long): Float? =
+    if (totalBytes > 0L) {
+        (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else {
+        null
+    }
 
 object UpdateManager {
 
@@ -89,13 +116,14 @@ object UpdateManager {
     private const val USER_AGENT = "Tela-Android/${BuildConfig.VERSION_NAME} (+$REPO_URL)"
 
     /**
-     * Fetches the newest non-draft GitHub release. A null release means the repository
-     * has no published releases yet.
+     * Fetches the newest non-draft GitHub release for [channel]. A null release means
+     * the channel has no published releases yet (for example Stable while only
+     * pre-releases exist).
      *
-     * All non-draft releases, including pre-releases, are considered so alpha and beta
-     * builds can be delivered through the same channel.
+     * Early access considers all non-draft releases, including pre-releases; Stable
+     * filters pre-releases out.
      */
-    fun fetchLatestRelease(): Result<UpdateRelease?> {
+    fun fetchLatestRelease(channel: UpdateChannel = UpdateChannel.EARLY): Result<UpdateRelease?> {
         var connection: HttpURLConnection? = null
         return try {
             connection = openConnectionFollowingRedirects(RELEASES_API) { request ->
@@ -119,7 +147,7 @@ object UpdateManager {
                         add(parseRelease(item, preferDebug = BuildConfig.DEBUG))
                     }
                 }
-                Result.success(selectLatestRelease(releases))
+                Result.success(selectLatestRelease(releases, channel))
             }
         } catch (error: Exception) {
             Result.failure(IOException(error.message ?: "Could not reach the update service.", error))
@@ -129,14 +157,19 @@ object UpdateManager {
     }
 
     /**
-     * Picks the highest semantic version from a list of releases.
+     * Picks the highest semantic version from the releases [channel] allows.
      *
      * compareVersions(current, latest) returns a positive value when its first argument
      * is newer than its second, which is exactly the Comparator contract used by
      * maxWithOrNull.
      */
-    fun selectLatestRelease(releases: List<UpdateRelease>): UpdateRelease? =
-        releases.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+    fun selectLatestRelease(
+        releases: List<UpdateRelease>,
+        channel: UpdateChannel = UpdateChannel.EARLY,
+    ): UpdateRelease? =
+        releases
+            .filter { UpdatePromptPolicy.channelAllows(it, channel) }
+            .maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
 
     /**
      * Parses one GitHub release JSON object. APK assets are preferred in this order:
@@ -174,6 +207,7 @@ object UpdateManager {
             apkSize = selected?.optLong("size", 0L) ?: 0L,
             apkDigest = selected?.optNonBlankString("digest"),
             apkIsDebug = isDebugApkName(selectedName),
+            prerelease = json.optBoolean("prerelease", false) || isPreReleaseTag(tag),
         )
     }
 
@@ -249,6 +283,29 @@ object UpdateManager {
     fun isUpdateAvailable(currentVersion: String, latestTag: String): Boolean =
         compareVersions(currentVersion, latestTag) < 0
 
+    /** True when [version] carries a pre-release suffix such as -alpha01 or -beta02. */
+    fun isPreReleaseVersion(version: String): Boolean = splitVersion(version).second.isNotEmpty()
+
+    /** True when a release tag looks like a pre-release, even if the API flag is missing. */
+    fun isPreReleaseTag(tag: String): Boolean {
+        val cleaned = tag.trim().removePrefix("v").removePrefix("V")
+        val withoutBuild = cleaned.substringBefore('+')
+        return withoutBuild.substringAfter('-', missingDelimiterValue = "").isNotBlank()
+    }
+
+    /** Active network snapshot for the Wi-Fi-only automatic download rule. */
+    fun networkStatus(context: Context): UpdateNetworkStatus {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+            ?: return UpdateNetworkStatus(available = false, metered = true)
+        val network = manager.activeNetwork
+            ?: return UpdateNetworkStatus(available = false, metered = true)
+        val capabilities = manager.getNetworkCapabilities(network)
+            ?: return UpdateNetworkStatus(available = false, metered = true)
+        val available = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        return UpdateNetworkStatus(available = available, metered = metered)
+    }
+
     private fun splitVersion(version: String): Pair<List<Int>, List<String>> {
         var value = version.trim().removePrefix("v").removePrefix("V")
         value = value.removeSuffix("-debug")
@@ -271,11 +328,26 @@ object UpdateManager {
         return file.takeIf { it.exists() && it.length() > 0L }
     }
 
+    /** Deletes a paused, cancelled or failed partial download for [release]. */
+    fun clearPartialUpdate(context: Context, release: UpdateRelease) {
+        runCatching { partialApkFile(context, release).delete() }
+    }
+
+    private fun partialApkFile(context: Context, release: UpdateRelease): File {
+        val target = updateFile(context, release)
+        return File(target.parentFile, "${target.name}.part")
+    }
+
     /**
-     * Downloads the release APK into app-private storage. [onProgress] is invoked on
-     * the calling (background) thread with bytes downloaded and total bytes.
+     * Downloads the release APK into app-private storage. [onProgress] is invoked with
+     * bytes downloaded and total bytes on the calling (background) thread.
+     *
+     * A partial file from an earlier attempt is kept on failure or cancellation. The
+     * next call sends an HTTP Range request from its length so a paused or retried
+     * download continues where it stopped. If the server ignores the range, the file
+     * restarts from zero. The SHA-256 check always runs over the finished file.
      */
-    fun downloadReleaseApk(
+    suspend fun downloadReleaseApk(
         context: Context,
         release: UpdateRelease,
         onProgress: (downloaded: Long, total: Long) -> Unit,
@@ -284,33 +356,55 @@ object UpdateManager {
             ?: throw IOException("This release does not include an APK yet.")
         val directory = File(context.filesDir, "updates").apply { mkdirs() }
         val target = updateFile(context, release)
-        val part = File(directory, "${target.name}.part")
-        part.delete()
+        val part = partialApkFile(context, release)
 
         // Keep only the update currently being downloaded.
         directory.listFiles()?.forEach { file ->
             if (file != target && file != part) file.delete()
         }
+        if (part.exists() && release.apkSize > 0L && part.length() >= release.apkSize) {
+            part.delete()
+        }
+        val resumeFrom = if (part.exists()) part.length() else 0L
 
         var connection: HttpURLConnection? = null
         try {
             connection = openConnectionFollowingRedirects(apkUrl) { request ->
                 request.setRequestProperty("Accept", "application/octet-stream")
+                if (resumeFrom > 0L) request.setRequestProperty("Range", "bytes=$resumeFrom-")
             }
-            val code = connection.responseCode
+            var code = connection.responseCode
+            var append = code == HttpURLConnection.HTTP_PARTIAL && resumeFrom > 0L && part.exists()
+            if (code == 416 && resumeFrom > 0L) {
+                // The partial no longer matches the asset; restart from the beginning.
+                connection.disconnect()
+                part.delete()
+                connection = openConnectionFollowingRedirects(apkUrl) { request ->
+                    request.setRequestProperty("Accept", "application/octet-stream")
+                }
+                code = connection.responseCode
+                append = false
+            }
             if (code !in 200..299) {
                 throw IOException("The update download failed with HTTP $code.")
             }
-            val total = connection.contentLengthLong.takeIf { it > 0L } ?: release.apkSize
-            var downloaded = 0L
+            if (!append && part.exists()) part.delete()
+            val startOffset = if (append) resumeFrom else 0L
+            val contentLength = connection.contentLengthLong.takeIf { it > 0L }
+            val total = when {
+                contentLength != null && append -> startOffset + contentLength
+                contentLength != null -> contentLength
+                release.apkSize > 0L -> release.apkSize
+                else -> 0L
+            }
+            var downloaded = startOffset
             var lastReported = 0L
+            onProgress(downloaded, total)
             connection.inputStream.use { input ->
-                FileOutputStream(part).use { output ->
+                FileOutputStream(part, append).use { output ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
-                        if (Thread.currentThread().isInterrupted) {
-                            throw IOException("The update download was cancelled.")
-                        }
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
@@ -324,6 +418,7 @@ object UpdateManager {
                     output.flush()
                 }
             }
+            currentCoroutineContext().ensureActive()
             if (downloaded <= 0L) throw IOException("The downloaded update file was empty.")
             onProgress(downloaded, if (total > 0L) total else downloaded)
 
@@ -338,6 +433,7 @@ object UpdateManager {
                 }
             }
 
+            currentCoroutineContext().ensureActive()
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) {
                 part.copyTo(target, overwrite = true)
@@ -346,7 +442,6 @@ object UpdateManager {
             return target
         } finally {
             connection?.disconnect()
-            if (part.exists()) part.delete()
         }
     }
 

@@ -202,10 +202,80 @@ class UpdateManagerTest {
         assertFalse(UpdateManager.isDebugApkName("tela-device-release.apk"))
     }
 
+    @Test
+    fun parseReleaseReadsPrereleaseFlagAndTagShape() {
+        val finalRelease = UpdateManager.parseRelease(
+            releaseJson(tag = "v1.2.0", assets = emptyList(), prerelease = false),
+            preferDebug = false,
+        )
+        assertFalse(finalRelease.prerelease)
+
+        val flaggedPrerelease = UpdateManager.parseRelease(
+            releaseJson(tag = "v1.3.0", assets = emptyList(), prerelease = true),
+            preferDebug = false,
+        )
+        assertTrue(flaggedPrerelease.prerelease)
+
+        // A pre-release tag is still treated as early access if the API flag is missing.
+        val tagShape = UpdateManager.parseRelease(
+            releaseJson(tag = "v1.4.0-beta01", assets = emptyList(), prerelease = false),
+            preferDebug = false,
+        )
+        assertTrue(tagShape.prerelease)
+    }
+
+    @Test
+    fun stableChannelSkipsPrereleases() {
+        fun release(tag: String, prerelease: Boolean) = UpdateRelease(
+            tagName = tag,
+            name = "Tela $tag",
+            notes = "",
+            htmlUrl = "https://example.invalid/$tag",
+            publishedAt = null,
+            apkUrl = "https://example.invalid/$tag.apk",
+            apkName = "tela-$tag.apk",
+            apkSize = 1L,
+            apkDigest = null,
+            prerelease = prerelease,
+        )
+
+        val releases = listOf(
+            release("v3.1.0", prerelease = false),
+            release("v3.2.0-alpha01", prerelease = true),
+            release("v3.0.1", prerelease = false),
+        )
+        assertEquals(
+            "v3.2.0-alpha01",
+            UpdateManager.selectLatestRelease(releases, UpdateChannel.EARLY)?.tagName,
+        )
+        assertEquals(
+            "v3.1.0",
+            UpdateManager.selectLatestRelease(releases, UpdateChannel.STABLE)?.tagName,
+        )
+
+        val onlyPrereleases = listOf(release("v3.2.0-alpha01", prerelease = true))
+        assertNull(UpdateManager.selectLatestRelease(onlyPrereleases, UpdateChannel.STABLE))
+        assertNotNull(UpdateManager.selectLatestRelease(onlyPrereleases, UpdateChannel.EARLY))
+    }
+
+    @Test
+    fun preReleaseDetectionCoversSuffixes() {
+        assertTrue(UpdateManager.isPreReleaseTag("v3.1.0-alpha01"))
+        assertTrue(UpdateManager.isPreReleaseTag("3.1.0-beta02"))
+        assertFalse(UpdateManager.isPreReleaseTag("v3.1.0"))
+        assertFalse(UpdateManager.isPreReleaseTag("v3.1.0+build5"))
+
+        assertTrue(UpdateManager.isPreReleaseVersion("3.1.0-alpha01"))
+        assertTrue(UpdateManager.isPreReleaseVersion("3.1.0-alpha01-debug"))
+        assertFalse(UpdateManager.isPreReleaseVersion("3.1.0"))
+        assertFalse(UpdateManager.isPreReleaseVersion("3.1.0-debug"))
+    }
+
     private fun releaseJson(
         tag: String,
         notes: String = "",
         assets: List<JSONObject>,
+        prerelease: Boolean = true,
     ): JSONObject = JSONObject().apply {
         put("tag_name", tag)
         put("name", "Tela ${tag.removePrefix("v")}")
@@ -213,7 +283,7 @@ class UpdateManagerTest {
         put("html_url", "https://github.com/learnerarchitecture-debug/tela/releases/tag/$tag")
         put("published_at", "2026-12-19T10:00:00Z")
         put("draft", false)
-        put("prerelease", true)
+        put("prerelease", prerelease)
         put("assets", JSONArray(assets))
     }
 

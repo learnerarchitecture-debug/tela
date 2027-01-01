@@ -13,6 +13,44 @@ versioning with pre-release tags such as `0.2.0-alpha01`.
 - GitHub Actions CI (tests, lint, debug APK artifact) and signed release workflow.
 - Release signing configuration driven by `TELA_*` environment variables.
 
+## [3.1.0-alpha01] - 2027-01-01
+
+Updates and release notes release: a new-release popup, opt-in automatic
+downloads with Wi-Fi-only default, pause/resume/cancel, one-tap install,
+after-update "What's new", update channel choice and installed build number.
+Real on-device SMS is unchanged. Everything new runs on the phone; 0 sent to
+cloud by Tela.
+
+### Added
+
+- **New-release popup.** Shows the version, download size and a short "What's
+  new" summary with Update, Remind me later and Skip version. A running
+  download shows progress with Pause and Cancel; a ready file offers one-tap
+  Install update. Closing the popup during a download keeps it going.
+- **Opt-in automatic downloads.** Automatic checking stays on; automatic
+  downloading is off by default and waits for Wi-Fi by default. A waiting
+  download starts on its own when Wi-Fi becomes available; manual downloads
+  work on mobile data when tapped.
+- **Pause, resume, cancel and retry.** Paused and failed downloads keep their
+  partial file and resume with an HTTP Range request (restarting cleanly if
+  the server ignores it); cancel removes the partial file.
+- **What's new after updating.** Bundled notes appear once after an update and
+  are always available in Settings, offline.
+- **Update channel choice.** Stable (final releases only) or Early access
+  (also alpha and beta builds); pre-release builds default to Early access.
+  Settings shows the installed version and build number.
+- **Tests.** Unit tests for prerelease parsing, channel filtering, popup
+  rules, Wi-Fi-only gating, post-update notes and bundled note hygiene; Compose
+  UI test sources for the popup states and What's new dialog.
+
+### Changed
+
+- Update settings grouped as check automatically, download automatically
+  (opt-in), Wi-Fi only, update channel and What's new.
+- Update cards and popups describe the source only as Tela's signed update
+  channel.
+- `versionCode` 19 -> 20, `versionName` `3.0.0-alpha08` -> `3.1.0-alpha01`.
+
 ## [3.0.0-alpha08] - 2026-12-26
 
 MMS release: send picture messages and delete individual MMS, plus a test and

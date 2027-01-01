@@ -81,6 +81,9 @@ import app.tela.sms.ui.shield.ShieldScreen
 import app.tela.sms.telephony.TelephonyRepository
 import app.tela.sms.ui.theme.LocalTelaDarkTheme
 import app.tela.sms.ui.theme.TelaTheme
+import app.tela.sms.ui.updates.UpdatePromptDialog
+import app.tela.sms.ui.updates.WhatsNewDialog
+import app.tela.sms.updates.UpdateState
 
 @Composable
 fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
@@ -89,7 +92,10 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
     val launchOverlayVisible = showLaunch
 
     LaunchedEffect(viewModel.hasOnboarded) {
-        if (viewModel.hasOnboarded) runCatching { viewModel.autoCheckForUpdates() }
+        if (viewModel.hasOnboarded) {
+            runCatching { viewModel.checkWhatsNew() }
+            runCatching { viewModel.autoCheckForUpdates() }
+        }
     }
 
     // Belt-and-braces: even if the launch animation is interrupted or skipped,
@@ -160,6 +166,44 @@ fun TelaRoot(viewModel: TelaViewModel = viewModel()) {
                 exit = fadeOut(animationSpec = tween(420)),
             ) {
                 TelaLaunchScreen(onFinished = { showLaunch = false })
+            }
+
+            // Update dialogs wait for the launch overlay and the app lock, so they
+            // never cover onboarding or expose update details on a locked screen.
+            if (!showLaunch && viewModel.hasOnboarded && !viewModel.isLocked) {
+                val whatsNewVersion = viewModel.whatsNewVersion
+                val whatsNewNotes = viewModel.whatsNewNotes
+                if (whatsNewVersion != null && whatsNewNotes != null) {
+                    WhatsNewDialog(
+                        version = whatsNewVersion,
+                        notes = whatsNewNotes,
+                        onDismiss = viewModel::dismissWhatsNew,
+                    )
+                } else {
+                    val promptRelease = viewModel.updatePromptRelease()
+                    if (promptRelease != null) {
+                        val state = viewModel.updateState
+                        UpdatePromptDialog(
+                            state = state,
+                            release = promptRelease,
+                            waitingForWifi = viewModel.updateWaitingForWifi,
+                            onUpdate = viewModel::downloadUpdate,
+                            onPause = viewModel::pauseUpdateDownload,
+                            onResume = viewModel::resumeUpdateDownload,
+                            onCancelDownload = viewModel::cancelUpdateDownload,
+                            onInstall = viewModel::installUpdate,
+                            onSkip = { viewModel.skipUpdate(promptRelease.tagName) },
+                            onRemindLater = { viewModel.remindUpdateLater(promptRelease.tagName) },
+                            onDismiss = {
+                                if (state is UpdateState.Downloading || state is UpdateState.Paused) {
+                                    viewModel.hideUpdatePromptForNow()
+                                } else {
+                                    viewModel.remindUpdateLater(promptRelease.tagName)
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     }

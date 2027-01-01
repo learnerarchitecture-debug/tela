@@ -1,11 +1,15 @@
 # Tela v3.1 — Roadmap
 
-> **Status: planned, not started.** This is the next minor after `3.0.x`. It picks up
+> **Status: in progress.** `3.1.0-alpha01` ships section 1, **Updates and release
+> notes**: new-release popup, opt-in automatic downloads with a Wi-Fi-only default,
+> pause/resume/cancel downloads, one-tap install, what's new after updating, update
+> channel choice and the installed build number. The remaining sections are still
+> planned, not started. This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update
 > flow, a fresher UI, deeper security and powerful "select to delete" — into a concrete
-> plan. Nothing here is shipped yet; each item lands as a `3.1.0-alphaNN` increment with
-> tests and an updated changelog. Real on-device SMS stays the backbone throughout:
+> plan. Each item lands as a `3.1.0-alphaNN` increment with tests and an updated
+> changelog. Real on-device SMS stays the backbone throughout:
 > default SMS role, real inbox and threads, `SmsManager` sending, incoming SMS and
 > notifications, deletion and dual-SIM basics keep working in every increment.
 

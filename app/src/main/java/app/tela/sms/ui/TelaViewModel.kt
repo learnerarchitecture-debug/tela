@@ -102,15 +102,23 @@ import app.tela.sms.telephony.automation.ScheduledMessage
 import app.tela.sms.telephony.automation.ScheduledStatus
 import app.tela.sms.telephony.automation.ScheduledStore
 import app.tela.sms.telephony.automation.TemplateStore
+import app.tela.sms.updates.UpdateChannel
 import app.tela.sms.updates.UpdateManager
+import app.tela.sms.updates.UpdateNetworkStatus
+import app.tela.sms.updates.UpdatePromptPolicy
 import app.tela.sms.updates.UpdateRelease
 import app.tela.sms.updates.UpdateState
+import app.tela.sms.updates.WhatsNew
 import app.tela.sms.widget.TelaWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -230,13 +238,40 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     )
         private set
 
-    /** Whether Tela checks the update channel and downloads newer releases automatically on launch. */
-    var autoDownloadUpdates by mutableStateOf(
-        prefBool(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, true),
+    /** Whether Tela checks the update channel quietly on launch (throttled to 6 hours). */
+    var autoCheckUpdates by mutableStateOf(
+        prefBool(TelaPrefs.KEY_AUTO_CHECK_UPDATES, true),
     )
         private set
 
-    /** Current state of the update channel shown in Settings. */
+    /**
+     * Opt-in background download. Off by default: a check only finds the update and
+     * the new-release popup offers it. When on, newer builds are fetched so they are
+     * ready for a one-tap install (Android still asks for confirmation).
+     */
+    var autoDownloadUpdates by mutableStateOf(
+        prefBool(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, false),
+    )
+        private set
+
+    /** When on, automatic downloads wait for an unmetered (Wi-Fi) network. */
+    var updateWifiOnly by mutableStateOf(
+        prefBool(TelaPrefs.KEY_UPDATE_WIFI_ONLY, true),
+    )
+        private set
+
+    /** Stable (final releases only) or Early access (also alpha and beta builds). */
+    var updateChannel by mutableStateOf(
+        UpdateChannel.fromKey(prefString(TelaPrefs.KEY_UPDATE_CHANNEL, null))
+            ?: UpdateChannel.defaultFor(BuildConfig.VERSION_NAME),
+    )
+        private set
+
+    /** True when an automatic download is waiting for Wi-Fi because of the Wi-Fi-only rule. */
+    var updateWaitingForWifi by mutableStateOf(false)
+        private set
+
+    /** Current state of the update channel shown in Settings and in the update popup. */
     var updateState by mutableStateOf<UpdateState>(UpdateState.Idle)
         private set
 
@@ -249,6 +284,21 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     var skippedUpdateTag by mutableStateOf(
         prefString(TelaPrefs.KEY_SKIPPED_UPDATE_TAG, null),
     )
+        private set
+
+    /** Epoch millis until which the new-release popup stays quiet after "Remind me later". */
+    var updateSnoozedUntilMs by mutableStateOf(
+        prefLong(TelaPrefs.KEY_UPDATE_SNOOZE_UNTIL_MS, 0L),
+    )
+        private set
+
+    /** Session-only: hides the popup for the current phase without skipping the release. */
+    private var updatePromptHiddenKey by mutableStateOf<String?>(null)
+
+    /** Bundled "What's new" notice shown once after an update, or opened from Settings. */
+    var whatsNewVersion by mutableStateOf<String?>(null)
+        private set
+    var whatsNewNotes by mutableStateOf<String?>(null)
         private set
 
     // ---- Security & Tela Flow state ----
@@ -355,9 +405,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     private var lockoutUntil = 0L
 
     private var updateJob: Job? = null
+    private val updateDownloadMutex = Mutex()
     private var refreshJob: Job? = null
     private var refreshGeneration = 0
     private var autoUpdateCheckStarted = false
+    private var whatsNewChecked = false
     private var nextMessageId = 1L
     private var nextConversationId = 1L
     private var pendingOpenThreadId: Long? = null
@@ -449,7 +501,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun completeOnboarding() {
-        writePrefs { putBoolean(TelaPrefs.KEY_ONBOARDED, true) }
+        writePrefs {
+            putBoolean(TelaPrefs.KEY_ONBOARDED, true)
+            // A fresh install should not show "What's new" for the build it just installed.
+            putString(TelaPrefs.KEY_LAST_SEEN_VERSION, BuildConfig.VERSION_NAME)
+        }
         hasOnboarded = true
         selectedTab = TelaTab.MESSAGES
         consumePendingIntent()
@@ -486,10 +542,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        if (hasOnboarded && autoDownloadUpdates && !isLocked) {
-            // autoCheckForUpdates applies the 6-hour throttle and the skip itself.
-            autoUpdateCheckStarted = false
-            runCatching { autoCheckForUpdates() }
+        if (hasOnboarded && !isLocked) {
+            runCatching { clearExpiredUpdateSnooze() }
+            runCatching { maybeResumeAutoDownload() }
+            if (autoCheckUpdates) {
+                // autoCheckForUpdates applies the 6-hour throttle and the skip itself.
+                autoUpdateCheckStarted = false
+                runCatching { autoCheckForUpdates() }
+            }
         }
     }
 
@@ -1974,7 +2034,15 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         shieldDigestEnabled = false
         hideOtpOnLockScreen = true
         hideNotificationContent = true
-        autoDownloadUpdates = true
+        autoCheckUpdates = true
+        autoDownloadUpdates = false
+        updateWifiOnly = true
+        updateChannel = UpdateChannel.defaultFor(BuildConfig.VERSION_NAME)
+        updateWaitingForWifi = false
+        updateSnoozedUntilMs = 0L
+        updatePromptHiddenKey = null
+        whatsNewVersion = null
+        whatsNewNotes = null
         appLockEnabled = false
         isLocked = false
         unlockError = null
@@ -2912,16 +2980,42 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Signed update channel ----
 
+    fun updateAutoCheckSetting(enabled: Boolean) {
+        autoCheckUpdates = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_AUTO_CHECK_UPDATES, enabled) }
+    }
+
     fun updateAutoDownloadSetting(enabled: Boolean) {
         autoDownloadUpdates = enabled
         writePrefs { putBoolean(TelaPrefs.KEY_AUTO_DOWNLOAD_UPDATES, enabled) }
+        if (!enabled) updateWaitingForWifi = false
+    }
+
+    fun updateWifiOnlySetting(enabled: Boolean) {
+        updateWifiOnly = enabled
+        writePrefs { putBoolean(TelaPrefs.KEY_UPDATE_WIFI_ONLY, enabled) }
+        if (!enabled) updateWaitingForWifi = false
+    }
+
+    /** Switches between Stable and Early access. The next check uses the new channel. */
+    fun selectUpdateChannel(channel: UpdateChannel) {
+        if (updateChannel == channel) return
+        updateChannel = channel
+        writePrefs { putString(TelaPrefs.KEY_UPDATE_CHANNEL, channel.key) }
+        updateJob?.cancel()
+        updateJob = null
+        updateWaitingForWifi = false
+        updatePromptHiddenKey = null
+        updateState = UpdateState.Idle
+        actionNotice = "Update channel set to ${channel.label}."
     }
 
     /**
      * Called after onboarding and when the app resumes after a while. When automatic
-     * updates are enabled this checks the update channel silently, downloads a newer
-     * compatible APK and leaves it ready for Android's install confirmation. Errors
-     * stay invisible until the user asks.
+     * checks are enabled this checks the update channel quietly. A newer compatible
+     * build surfaces through the new-release popup, and is downloaded automatically
+     * only when the opt-in automatic-download setting is on and the network rule
+     * allows it. Errors stay invisible until the user asks.
      *
      * The check is throttled to [AUTO_UPDATE_RECHECK_MS] so opening the app never fires
      * a network request more than once per window, and a version the user skipped is
@@ -2930,7 +3024,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     fun autoCheckForUpdates() {
         if (autoUpdateCheckStarted) return
         autoUpdateCheckStarted = true
-        if (!autoDownloadUpdates) return
+        if (!autoCheckUpdates) return
+        clearExpiredUpdateSnooze()
         val lastCheck = prefLong(TelaPrefs.KEY_LAST_UPDATE_CHECK_MS, 0L)
         if (System.currentTimeMillis() - lastCheck < AUTO_UPDATE_RECHECK_MS) return
         startUpdateCheck(silent = true, autoDownload = true)
@@ -2939,7 +3034,42 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
     /** Manual "Check for updates" from Settings. Always shows what is available. */
     fun checkForUpdates() {
         autoUpdateCheckStarted = true
+        updateWaitingForWifi = false
         startUpdateCheck(silent = false, autoDownload = true)
+    }
+
+    /** The release the new-release popup should offer right now, or null to stay quiet. */
+    fun updatePromptRelease(): UpdateRelease? = UpdatePromptPolicy.promptRelease(
+        state = updateState,
+        skippedTag = skippedUpdateTag,
+        snoozedUntilMs = updateSnoozedUntilMs,
+        nowMs = System.currentTimeMillis(),
+        hiddenKey = updatePromptHiddenKey,
+    )
+
+    /** Hides the popup for the current phase only (for example while a download continues). */
+    fun hideUpdatePromptForNow() {
+        updatePromptHiddenKey = UpdatePromptPolicy.promptKey(updateState)
+    }
+
+    /**
+     * "Remind me later": keeps the release available but hides the popup until the
+     * snooze window ends. Settings still shows the release, and a newer release is
+     * offered without waiting for the snooze to expire.
+     */
+    fun remindUpdateLater(tag: String) {
+        val until = System.currentTimeMillis() + UPDATE_SNOOZE_MS
+        updateSnoozedUntilMs = until
+        updatePromptHiddenKey = null
+        writePrefs { putLong(TelaPrefs.KEY_UPDATE_SNOOZE_UNTIL_MS, until) }
+        if (tag.isNotBlank()) actionNotice = "We'll remind you about $tag later."
+    }
+
+    private fun clearExpiredUpdateSnooze() {
+        if (updateSnoozedUntilMs in 1..System.currentTimeMillis()) {
+            updateSnoozedUntilMs = 0L
+            writePrefs { remove(TelaPrefs.KEY_UPDATE_SNOOZE_UNTIL_MS) }
+        }
     }
 
     /**
@@ -2949,7 +3079,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun skipUpdate(tag: String) {
         if (tag.isBlank()) return
+        updateJob?.cancel()
+        updateJob = null
         skippedUpdateTag = tag
+        updateWaitingForWifi = false
+        updatePromptHiddenKey = null
         writePrefs { putString(TelaPrefs.KEY_SKIPPED_UPDATE_TAG, tag) }
         updateState = UpdateState.Idle
         actionNotice = "Skipped $tag. Check for updates anytime to install it later."
@@ -2961,18 +3095,99 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         writePrefs { remove(TelaPrefs.KEY_SKIPPED_UPDATE_TAG) }
     }
 
+    /** Shows the bundled "what's new" for the installed build from Settings. */
+    fun showWhatsNewFromSettings() {
+        val current = BuildConfig.VERSION_NAME
+        val notes = WhatsNew.forVersion(current) ?: return
+        whatsNewVersion = WhatsNew.baseVersion(current)
+        whatsNewNotes = notes
+    }
+
+    /** Checks once per process whether the bundled "what's new" should be shown after an update. */
+    fun checkWhatsNew() {
+        if (whatsNewChecked || !hasOnboarded) return
+        whatsNewChecked = true
+        val current = BuildConfig.VERSION_NAME
+        val lastSeen = prefString(TelaPrefs.KEY_LAST_SEEN_VERSION, null)
+        val notes = WhatsNew.forVersion(current)
+        if (UpdatePromptPolicy.shouldShowWhatsNew(lastSeen, current) && notes != null) {
+            whatsNewVersion = WhatsNew.baseVersion(current)
+            whatsNewNotes = notes
+        } else {
+            writePrefs { putString(TelaPrefs.KEY_LAST_SEEN_VERSION, current) }
+        }
+    }
+
+    /** Closes the "what's new" dialog and remembers this version as seen. */
+    fun dismissWhatsNew() {
+        writePrefs { putString(TelaPrefs.KEY_LAST_SEEN_VERSION, BuildConfig.VERSION_NAME) }
+        whatsNewVersion = null
+        whatsNewNotes = null
+    }
+
     /** Clears a failed update check so the card returns to its neutral state. */
     fun dismissUpdateFailure() {
         if (updateState is UpdateState.Failed) updateState = UpdateState.Idle
     }
 
-    /** Starts downloading the currently available release. */
+    /** Starts downloading the currently available release (resumes any saved partial). */
     fun downloadUpdate() {
         val available = updateState as? UpdateState.Available ?: return
         if (!available.installable) return
+        updateWaitingForWifi = false
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
             performDownload(available.release)
+        }
+    }
+
+    /** Pauses an in-progress download; the partial file is kept for Resume. */
+    fun pauseUpdateDownload() {
+        val downloading = updateState as? UpdateState.Downloading ?: return
+        updateJob?.cancel()
+        updateJob = null
+        updateState = UpdateState.Paused(
+            release = downloading.release,
+            downloadedBytes = downloading.downloadedBytes,
+            totalBytes = downloading.totalBytes,
+        )
+    }
+
+    /** Resumes a paused download from the bytes already saved. */
+    fun resumeUpdateDownload() {
+        val paused = updateState as? UpdateState.Paused ?: return
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            performDownload(paused.release)
+        }
+    }
+
+    /** Cancels an in-progress or paused download and deletes the partial file. */
+    fun cancelUpdateDownload() {
+        val release = when (val current = updateState) {
+            is UpdateState.Downloading -> current.release
+            is UpdateState.Paused -> current.release
+            else -> return
+        }
+        updateJob?.cancel()
+        updateJob = null
+        UpdateManager.clearPartialUpdate(getApplication(), release)
+        updateWaitingForWifi = false
+        updateState = UpdateState.Available(release, installable = true)
+        actionNotice = "Update download cancelled."
+    }
+
+    /** Retries a failed download from the saved partial, or re-checks when no release is known. */
+    fun retryUpdateDownload() {
+        val failed = updateState as? UpdateState.Failed ?: return
+        val release = failed.release
+        if (release == null) {
+            checkForUpdates()
+            return
+        }
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            performDownload(release)
         }
     }
 
@@ -2993,8 +3208,14 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             }
             UpdateManager.installApk(app, apk)
             updateState = ready.copy(needsInstallPermission = false)
+            // The system installer is now in front; do not re-open the popup when the
+            // user comes back to Tela. Settings still offers Install update.
+            updatePromptHiddenKey = UpdatePromptPolicy.promptKey(updateState)
         } catch (error: Throwable) {
-            updateState = UpdateState.Failed(error.message ?: "Android's package installer could not be opened.")
+            updateState = UpdateState.Failed(
+                message = error.message ?: "Android's package installer could not be opened.",
+                release = ready.release,
+            )
         }
     }
 
@@ -3031,10 +3252,12 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         if (!silent) updateState = UpdateState.Checking
         val app = getApplication<Application>()
         val currentVersion = BuildConfig.VERSION_NAME
-        val result = withContext(Dispatchers.IO) { UpdateManager.fetchLatestRelease() }
+        val channel = updateChannel
+        val result = withContext(Dispatchers.IO) { UpdateManager.fetchLatestRelease(channel) }
         val release = result.getOrNull()
 
         if (result.isFailure) {
+            updateWaitingForWifi = false
             updateState = if (silent) {
                 UpdateState.Idle
             } else {
@@ -3043,18 +3266,24 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (release == null) {
+            updateWaitingForWifi = false
             updateState = if (silent) {
                 UpdateState.Idle
             } else {
                 UpdateState.UpToDate(
                     currentVersion = currentVersion,
                     latestTag = null,
-                    message = "No updates have been published yet. New builds will appear here.",
+                    message = if (channel == UpdateChannel.STABLE) {
+                        "No stable releases have been published yet. Switch to Early access for alpha and beta builds."
+                    } else {
+                        "No updates have been published yet. New builds will appear here."
+                    },
                 )
             }
             return
         }
         if (!UpdateManager.isUpdateAvailable(currentVersion, release.tagName)) {
+            updateWaitingForWifi = false
             updateState = if (silent) {
                 UpdateState.Idle
             } else {
@@ -3077,6 +3306,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         // still the newest release, so an update can never nag or block the app. A
         // manual "Check for updates" always shows what is available.
         if (silent && skipped == release.tagName) {
+            updateWaitingForWifi = false
             updateState = UpdateState.Idle
             return
         }
@@ -3085,6 +3315,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         if (compatibility != null) {
             // A silent background check must not surface a confusing "Release found"
             // warning for an APK from the other install channel (debug vs release).
+            updateWaitingForWifi = false
             updateState = if (silent) {
                 UpdateState.Idle
             } else {
@@ -3097,6 +3328,8 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { UpdateManager.downloadedApkFor(app, release) }.getOrNull()
         }
         if (existing != null) {
+            updateWaitingForWifi = false
+            updatePromptHiddenKey = null
             updateState = UpdateState.ReadyToInstall(
                 release = release,
                 apkPath = existing.absolutePath,
@@ -3105,27 +3338,73 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        updatePromptHiddenKey = null
+        updateWaitingForWifi = false
         updateState = UpdateState.Available(release, installable = true)
         if (autoDownload && autoDownloadUpdates) {
-            performDownload(release)
+            val status = withContext(Dispatchers.IO) {
+                runCatching { UpdateManager.networkStatus(app) }
+                    .getOrDefault(UpdateNetworkStatus(available = false, metered = true))
+            }
+            if (UpdatePromptPolicy.shouldAutoDownload(
+                    wifiOnly = updateWifiOnly,
+                    metered = status.metered,
+                    hasNetwork = status.available,
+                )
+            ) {
+                performDownload(release)
+            } else {
+                updateWaitingForWifi = updateWifiOnly && status.available && status.metered
+            }
+        }
+    }
+
+    /**
+     * When an automatic download was waiting for Wi-Fi, start it on resume as soon as
+     * an unmetered network is available.
+     */
+    private fun maybeResumeAutoDownload() {
+        val available = updateState as? UpdateState.Available ?: return
+        if (!available.installable || !autoDownloadUpdates || !updateWaitingForWifi) return
+        if (updateJob?.isActive == true) return
+        updateJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val status = withContext(Dispatchers.IO) {
+                runCatching { UpdateManager.networkStatus(app) }
+                    .getOrDefault(UpdateNetworkStatus(available = false, metered = true))
+            }
+            if (UpdatePromptPolicy.shouldAutoDownload(
+                    wifiOnly = updateWifiOnly,
+                    metered = status.metered,
+                    hasNetwork = status.available,
+                )
+            ) {
+                updateWaitingForWifi = false
+                performDownload(available.release)
+            }
         }
     }
 
     private suspend fun performDownload(release: UpdateRelease) {
         val app = getApplication<Application>()
+        updateWaitingForWifi = false
+        updatePromptHiddenKey = null
         updateState = UpdateState.Downloading(release, 0L, release.apkSize)
         val mainHandler = Handler(Looper.getMainLooper())
         try {
-            val file = withContext(Dispatchers.IO) {
-                UpdateManager.downloadReleaseApk(app, release) { downloaded, total ->
-                    mainHandler.post {
-                        val current = updateState
-                        if (current is UpdateState.Downloading && current.release.tagName == release.tagName) {
-                            updateState = UpdateState.Downloading(release, downloaded, total)
+            val file = updateDownloadMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    UpdateManager.downloadReleaseApk(app, release) { downloaded, total ->
+                        mainHandler.post {
+                            val current = updateState
+                            if (current is UpdateState.Downloading && current.release.tagName == release.tagName) {
+                                updateState = UpdateState.Downloading(release, downloaded, total)
+                            }
                         }
                     }
                 }
             }
+            currentCoroutineContext().ensureActive()
             updateState = UpdateState.ReadyToInstall(
                 release = release,
                 apkPath = file.absolutePath,
@@ -3134,7 +3413,11 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            updateState = UpdateState.Failed(error.message ?: "The update could not be downloaded.")
+            updateWaitingForWifi = false
+            updateState = UpdateState.Failed(
+                message = error.message ?: "The update could not be downloaded.",
+                release = release,
+            )
         }
     }
 
@@ -3142,6 +3425,7 @@ class TelaViewModel(application: Application) : AndroidViewModel(application) {
         private const val MAX_UNLOCK_ATTEMPTS = 5
         private const val UNLOCK_LOCKOUT_MS = 30_000L
         private const val AUTO_UPDATE_RECHECK_MS = 6 * 60 * 60 * 1000L
+        private const val UPDATE_SNOOZE_MS = 12 * 60 * 60 * 1000L
         private val AUTO_CLEAN_CATEGORIES = listOf(
             TelaCategory.OTP,
             TelaCategory.TRANSACTIONS,

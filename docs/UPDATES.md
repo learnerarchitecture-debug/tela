@@ -18,24 +18,31 @@ test it.
 
 | File | Responsibility |
 | --- | --- |
-| `app/src/main/java/app/tela/sms/updates/UpdateManager.kt` | GitHub API request, release parsing, semantic version comparison, APK channel matching, HTTPS download, digest check, FileProvider install intent |
-| `app/src/main/java/app/tela/sms/ui/TelaViewModel.kt` | `UpdateState` state machine, silent launch check, manual check, auto-download, install permission flow |
-| `app/src/main/java/app/tela/sms/ui/settings/UpdatesCard.kt` | Settings UI for every updater state, automatic-updates toggle, release notes, repository links. The UI uses neutral wording ("signed update channel", "View release page") without naming the hosting platform |
-| `app/src/main/AndroidManifest.xml` | `INTERNET`, `REQUEST_INSTALL_PACKAGES`, FileProvider declaration |
+| `app/src/main/java/app/tela/sms/updates/UpdateManager.kt` | GitHub API request, release parsing, semantic version comparison, APK channel matching, HTTPS download with Range resume, digest check, network status, FileProvider install intent |
+| `app/src/main/java/app/tela/sms/updates/UpdatePolicy.kt` | `UpdateChannel` (Stable / Early access), popup visibility rules, Wi-Fi-only auto-download rule, post-update "What's new" gating, note summary |
+| `app/src/main/java/app/tela/sms/updates/WhatsNew.kt` | Bundled offline "What's new" notes for the installed build |
+| `app/src/main/java/app/tela/sms/ui/updates/UpdateDialogs.kt` | New-release popup and the bundled "What's new" dialog |
+| `app/src/main/java/app/tela/sms/ui/TelaViewModel.kt` | `UpdateState` state machine, silent launch check, manual check, opt-in auto-download, pause/resume/cancel/retry, snooze/skip, install permission flow, what's-new tracking |
+| `app/src/main/java/app/tela/sms/ui/settings/UpdatesCard.kt` | Settings UI for every updater state, opt-in download toggles, Wi-Fi-only toggle, channel picker, bundled What's new, release notes, repository links. The UI uses neutral wording ("signed update channel", "View release page") without naming the hosting platform |
+| `app/src/main/AndroidManifest.xml` | `INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES`, FileProvider declaration |
 | `app/src/main/res/xml/file_paths.xml` | Restricts the FileProvider to `files/updates/` |
-| `app/src/test/java/app/tela/sms/updates/UpdateManagerTest.kt` | Version ordering, release parsing, channel compatibility tests |
+| `app/src/test/java/app/tela/sms/updates/UpdateManagerTest.kt` | Version ordering, release parsing, prerelease detection, channel filtering, compatibility tests |
+| `app/src/test/java/app/tela/sms/updates/UpdatePolicyTest.kt` | Popup visibility, snooze/skip/hidden phases, Wi-Fi-only rule, post-update notes, bundled note hygiene |
 
 ## Update flow
 
-1. **Trigger** — once per app process after onboarding when *Automatic updates* is on, again on a later app resume when more than 6 hours have passed since the last successful check (and Tela is unlocked/onboarded), or when the user taps **Check for updates** in Settings.
-2. **Fetch** — `UpdateManager` requests the newest 20 releases from GitHub over HTTPS. Draft releases are skipped; pre-releases are included, so alpha and beta builds use the same channel.
-3. **Select** — every release is parsed, APK assets are chosen for the running build channel, and the highest semantic version is selected. GitHub's ordering is not trusted for version priority.
+1. **Trigger** — once per app process after onboarding when *Check for updates automatically* is on, again on a later app resume when more than 6 hours have passed since the last successful check (and Tela is unlocked/onboarded), or when the user taps **Check for updates** in Settings.
+2. **Fetch** — `UpdateManager` requests the newest 20 releases from GitHub over HTTPS. Draft releases are skipped. Early access includes pre-releases; Stable filters them out.
+3. **Select** — every release is parsed, APK assets are chosen for the running build channel, and the highest semantic version allowed by the update channel is selected. GitHub's ordering is not trusted for version priority.
 4. **Compare** — `compareVersions(current, latest)` compares numeric components first and then pre-release identifiers using SemVer rules. A `-debug` suffix and `+build` metadata are ignored. A final release is newer than any pre-release with the same core version.
 5. **Compatibility** — debug builds (`app.tela.sms.debug`, debug signing key) cannot install production APKs, and release builds should not install debug APKs. Such releases are shown with an explanation and a link to the release page instead of an install button.
-6. **Skip or reuse** — if the release is not newer, Tela shows "up to date". If an APK for that tag already exists in `files/updates/`, Tela skips straight to "Ready to install".
-7. **Download** — the APK is streamed over HTTPS into `files/updates/tela-<tag>.apk.part`, then renamed to `tela-<tag>.apk`. Redirects are followed manually, HTTPS is required on every hop, and the partial file is deleted on failure. Other old downloads are removed.
-8. **Integrity** — if GitHub reports a `sha256:` asset digest, Tela hashes the downloaded file and deletes it on mismatch. Even when no digest is present, Android refuses to install an APK unless the package name and signing certificate match the installed app.
-9. **Install** — Tela hands a `FileProvider` URI to Android's package installer. If the "install unknown apps" permission is missing, Tela opens the system settings screen first. The user always confirms the install in Android's UI.
+6. **Skip, remind or reuse** — if the release is not newer, Tela shows "up to date". If an APK for that tag already exists in `files/updates/`, Tela skips straight to "Ready to install". A skipped tag stays quiet until something newer ships; "Remind me later" snoozes the popup for 12 hours.
+7. **Popup** — when a compatible newer build is available, downloading, paused or ready, Tela's new-release popup offers Update, Remind me later and Skip version (or Pause / Cancel / Resume / Install update for the active phase). Closing the popup while downloading hides only that phase; the download continues in the background.
+8. **Opt-in automatic download** — only when *Download updates automatically* is enabled does a check start the download by itself. When *Wi-Fi only* is on (the default) the download waits for an unmetered network and starts on a later resume once Wi-Fi is available. Tapping Update yourself always downloads immediately.
+9. **Download** — the APK is streamed over HTTPS into `files/updates/tela-<tag>.apk.part`, then renamed to `tela-<tag>.apk`. Redirects are followed manually and HTTPS is required on every hop. Cancelling deletes the partial file; pausing or a failed download keeps it, and Resume/Try again sends an HTTP Range request from its length (restarting from zero if the server ignores the range). Other old downloads are removed.
+10. **Integrity** — if GitHub reports a `sha256:` asset digest, Tela hashes the downloaded file and deletes it on mismatch. Even when no digest is present, Android refuses to install an APK unless the package name and signing certificate match the installed app.
+11. **Install** — Tela hands a `FileProvider` URI to Android's package installer. If the "install unknown apps" permission is missing, Tela opens the system settings screen first. The user always confirms the install in Android's UI.
+12. **What's new** — on the first launch after an update, Tela shows the bundled notes for the installed version from `WhatsNew.kt`; the same notes are available in Settings offline. Fresh installs record the current version during onboarding so the dialog does not appear on first run.
 
 ```mermaid
 sequenceDiagram
@@ -116,16 +123,25 @@ each runner would generate a different debug signing key.
 | `Checking` | Manual GitHub request in flight | Spinner |
 | `UpToDate` | On newest release, or repository has no releases yet | Check again |
 | `Available` | Newer release exists. `installable = false` explains channel mismatch | Download update (if installable) / View release |
-| `Downloading` | APK download in progress with byte counts | Progress bar |
+| `Downloading` | APK download in progress with byte counts | Progress bar / Pause / Cancel |
+| `Paused` | Download paused with the partial file kept | Resume / Cancel |
 | `ReadyToInstall` | APK stored in `files/updates/`; may need install permission | Install update / Release notes |
-| `Failed` | Network, API, disk, digest or installer error | Try again |
+| `Failed` | Network, API, disk, digest or installer error; carries the release for download retries | Try again |
 
-The **Automatic updates** toggle is stored in `SharedPreferences` under
-`auto_download_updates` (default `true`). When off, launch performs no automatic check
-and a manual check leaves a newer release in `Available` so the user can choose to
-download it. When on, Tela also rechecks automatically after 6 hours on a later app
-resume (recorded via `last_update_check_ms`), as long as onboarding is complete and the
-app is unlocked.
+Update settings live in `SharedPreferences`:
+
+- `auto_check_updates` (default `true`): quiet check on launch/resume, at most every 6
+  hours via `last_update_check_ms`. When off, Tela only checks when asked.
+- `auto_download_updates` (default `false`): opt-in background download of a newer build.
+- `update_wifi_only` (default `true`): automatic downloads wait for an unmetered network.
+  Manual downloads are never blocked.
+- `update_channel` (`stable` or `early`): absent means the default derived from the
+  installed build (pre-release builds use Early access, final builds use Stable).
+- `update_skipped_tag`: release the user skipped; silent checks stay quiet until a newer
+  build ships.
+- `update_snooze_until_ms`: end of the 12-hour "Remind me later" window.
+- `update_last_seen_version`: last version whose bundled "What's new" was seen (or the
+  version recorded during onboarding for a fresh install).
 
 ## Security properties
 
@@ -141,6 +157,9 @@ app is unlocked.
   present.
 - **No message or device data sent** — update requests contain only standard HTTP
   headers (including the app version in `User-Agent`). Tela has no server of its own.
+- **Network type only** — `ACCESS_NETWORK_STATE` is read only to tell whether the
+  active network is unmetered for the Wi-Fi-only auto-download rule; no location or
+  network identifiers are stored or sent.
 
 ### Known limitations
 
@@ -148,6 +167,9 @@ app is unlocked.
   TLS trust store plus APK signature verification.
 - Checks happen on app launch and on demand; there is no background job while Tela is
   closed.
+- Android always requires the user to confirm every installation; "one-tap install"
+  means the download is prepared automatically and handed to the system installer with
+  one tap.
 - Unauthenticated GitHub API requests are limited to 60 per hour per IP. Tela makes at
   most one automatic request per process plus a 6-hour-interval resume recheck, and
   surfaces the rate-limit error for manual checks.
@@ -162,21 +184,29 @@ app is unlocked.
 
 1. With no releases published, open **Settings → Updates & source** and tap **Check for
    updates**. Expect "No updates have been published yet. New builds will appear here."
+   On the Stable channel expect the "No stable releases have been published yet" note.
 2. Publish a release with a tag newer than the installed build. On a debug build, expect
    the release card with the "debug build cannot install" note and a **View release**
    button.
-3. Install the release-signed APK from the previous release (same signing key). On
-   launch with **Automatic updates** on, expect the download to start automatically and
-   finish at **Ready to install**.
-4. Tap **Install update**. If Android has not allowed installs from Tela, the system
+3. Install the release-signed APK from the previous release (same signing key). With
+   **Check for updates automatically** on and **Download updates automatically** off,
+   expect the new-release popup with Update, Remind me later and Skip version.
+4. Tap **Remind me later**: the popup stays quiet for 12 hours while Settings still shows
+   the release. Tap **Update** in Settings: the download starts, and Pause / Cancel work
+   from both the popup and the card. Resume continues from the saved partial; Cancel
+   removes the partial file.
+5. Enable **Download updates automatically** with **Wi-Fi only** on. On mobile data a
+   fresh newer release should show the waiting-for-Wi-Fi note and not start; switching
+   to Wi-Fi and resuming the app should start the download automatically.
+6. Tap **Install update**. If Android has not allowed installs from Tela, the system
    settings screen opens. Enable the toggle, return to Tela, and tap **Install update**
    again; Android's installer opens. Confirm and verify the new version in Settings.
-5. Turn **Automatic updates** off, publish another newer release, and restart the app.
-   Expect no download. Tap **Check for updates**: the release is shown in `Available`
-   with a **Download update** button.
-6. Disable network and tap **Check for updates**. Expect a readable error and **Try
+7. On the first launch after the update, expect **What's new in Tela <version>** with the
+   bundled notes; the same dialog opens from Settings → **What's new** → View. Verify it
+   works with the network off.
+8. Disable network and tap **Check for updates**. Expect a readable error and **Try
    again**; a silent launch check with no network should leave the updater idle.
-7. Verify the downloaded APK is stored at `files/updates/tela-<tag>.apk` and that no
+9. Verify the downloaded APK is stored at `files/updates/tela-<tag>.apk` and that no
    file outside `files/updates/` is exposed by the FileProvider.
 
 See [TESTING.md](TESTING.md) for the full device checklist and [RELEASING.md](RELEASING.md)

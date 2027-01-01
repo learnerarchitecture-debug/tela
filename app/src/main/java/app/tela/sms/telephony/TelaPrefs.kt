@@ -4,11 +4,20 @@ package app.tela.sms.telephony
 object TelaPrefs {
     const val NAME = "tela_prefs"
     const val KEY_ONBOARDED = "onboarded_v1"
+    const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     const val KEY_AUTO_DOWNLOAD_UPDATES = "auto_download_updates"
+    const val KEY_UPDATE_WIFI_ONLY = "update_wifi_only"
+    const val KEY_UPDATE_CHANNEL = "update_channel"
     const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
 
     /** Release tag the user chose to skip; auto-checks stay quiet until something newer ships. */
     const val KEY_SKIPPED_UPDATE_TAG = "update_skipped_tag"
+
+    /** Epoch millis until which the new-release popup stays quiet after "Remind me later". */
+    const val KEY_UPDATE_SNOOZE_UNTIL_MS = "update_snooze_until_ms"
+
+    /** Version name that last showed (or skipped) the bundled after-update "What's new". */
+    const val KEY_LAST_SEEN_VERSION = "update_last_seen_version"
     const val KEY_SHIELD_ENABLED = "shield_enabled"
     const val KEY_HIDE_OTP_LOCK = "hide_otp_on_lock_screen"
     const val KEY_HIDE_PREVIEW = "hide_notification_content"
