@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,7 +39,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.PushPin
@@ -91,10 +93,11 @@ import app.tela.sms.data.summarizeSelection
 import app.tela.sms.ui.SmsSetupActions
 import app.tela.sms.ui.SmsSetupCard
 import app.tela.sms.ui.TelaViewModel
-import app.tela.sms.ui.components.CategoryBadge
 import app.tela.sms.ui.components.TelaAvatar
 import app.tela.sms.ui.components.TelaIconTile
 import app.tela.sms.ui.components.UnreadCountBadge
+import app.tela.sms.ui.theme.LocalTelaDarkTheme
+import app.tela.sms.ui.theme.categoryTone
 
 @Composable
 fun InboxScreen(
@@ -930,17 +933,19 @@ private fun ConversationRow(
         conversation.category == TelaCategory.SPAM -> scheme.tertiary.copy(alpha = 0.30f)
         else -> scheme.outlineVariant.copy(alpha = 0.65f)
     }
+    val dark = LocalTelaDarkTheme.current
+    val categoryDot = categoryTone(conversation.category, dark).content
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = if (selected) scheme.primaryContainer.copy(alpha = 0.35f) else scheme.surface,
         contentColor = scheme.onSurface,
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectionMode) {
@@ -950,14 +955,15 @@ private fun ConversationRow(
                     tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
             }
             TelaAvatar(
                 initials = conversation.initials,
                 colorIndex = conversation.avatarColorIndex,
-                size = 50.dp,
+                size = 44.dp,
+                photoUri = conversation.contactPhotoUri,
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -1015,7 +1021,7 @@ private fun ConversationRow(
                     }
                     if (conversation.hasMms) {
                         Icon(
-                            imageVector = Icons.Rounded.InsertDriveFile,
+                            imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
                             contentDescription = "Has MMS",
                             tint = scheme.primary,
                             modifier = Modifier.size(12.dp),
@@ -1028,23 +1034,7 @@ private fun ConversationRow(
                         color = if (conversation.unreadCount > 0) scheme.primary else scheme.onSurfaceVariant,
                     )
                 }
-                Spacer(modifier = Modifier.height(5.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CategoryBadge(category = conversation.category, showIcon = false)
-                    Spacer(modifier = Modifier.width(7.dp))
-                    Text(
-                        text = conversation.simLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (conversation.unreadCount > 0) {
-                        UnreadCountBadge(count = conversation.unreadCount)
-                    }
-                }
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = if (isSecured) {
                         "Secured conversation — preview hidden"
@@ -1057,6 +1047,41 @@ private fun ConversationRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(categoryDot),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = conversation.category.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = scheme.surfaceVariant,
+                        contentColor = scheme.onSurfaceVariant,
+                        modifier = Modifier.widthIn(max = 124.dp),
+                    ) {
+                        Text(
+                            text = conversation.simLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (conversation.unreadCount > 0) {
+                        UnreadCountBadge(count = conversation.unreadCount)
+                    }
+                }
             }
         }
     }

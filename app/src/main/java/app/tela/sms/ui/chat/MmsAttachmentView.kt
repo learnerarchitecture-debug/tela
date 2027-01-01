@@ -67,7 +67,8 @@ fun MmsAttachmentView(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp)),
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onOpen(attachment) },
         shape = RoundedCornerShape(14.dp),
         color = container,
         contentColor = content,
@@ -83,7 +84,6 @@ fun MmsAttachmentView(
             else -> Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onOpen(attachment) }
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

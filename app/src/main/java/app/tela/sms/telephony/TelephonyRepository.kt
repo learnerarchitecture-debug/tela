@@ -109,7 +109,7 @@ object TelephonyRepository {
         val subId: Int,
     )
 
-    private data class CachedContact(val name: String?, val savedAt: Long)
+    private data class CachedContact(val name: String?, val photoUri: String?, val savedAt: Long)
 
     @Volatile
     private var simCache: Pair<Long, List<SimInfo>>? = null
@@ -252,7 +252,8 @@ object TelephonyRepository {
             if (key.isNotEmpty() && key in blockedKeys) {
                 return@mapNotNull null
             }
-            val contactName = if (address.isNotBlank()) lookupContactName(context, address) else null
+            val contact = if (address.isNotBlank()) lookupContactDetails(context, address) else null
+            val contactName = contact?.first
             val latestSubId = threadSubscription[threadId] ?: -1
             val orderedMessages = messages.sortedBy { it.timestamp }
             if (orderedMessages.isEmpty()) return@mapNotNull null
@@ -276,6 +277,7 @@ object TelephonyRepository {
                 categoryReason = orderedMessages.firstOrNull { it.flagReason != null }?.flagReason,
                 threadId = threadId,
                 subscriptionId = latestSubId,
+                contactPhotoUri = contact?.second,
             )
         }.sortedByDescending { it.messages.lastOrNull()?.timestamp ?: 0L }
 
@@ -1373,35 +1375,47 @@ object TelephonyRepository {
         return smsDeleted
     }
 
-    fun lookupContactName(context: Context, address: String): String? {
+    fun lookupContactName(context: Context, address: String): String? =
+        lookupContactDetails(context, address)?.first
+
+    private fun lookupContactDetails(context: Context, address: String): Pair<String?, String?>? {
         val trimmed = address.trim()
         if (trimmed.isEmpty() || !TelephonyPermissions.canReadContacts(context)) return null
         val key = SenderOverrides.normalizeKey(trimmed)
         if (key.isEmpty()) return null
         val now = System.currentTimeMillis()
         contactCache[key]?.let { cached ->
-            if (now - cached.savedAt < CONTACT_CACHE_TTL_MS) return cached.name
+            if (now - cached.savedAt < CONTACT_CACHE_TTL_MS) {
+                return if (cached.name == null && cached.photoUri == null) null else cached.name to cached.photoUri
+            }
         }
-        val name = try {
+        val details = try {
             val uri = ContactsContract.PhoneLookup.CONTENT_FILTER_URI.buildUpon()
                 .appendPath(trimmed)
                 .build()
             context.applicationContext.contentResolver.query(
                 uri,
-                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                arrayOf(
+                    ContactsContract.PhoneLookup.DISPLAY_NAME,
+                    ContactsContract.PhoneLookup.PHOTO_URI,
+                ),
                 null,
                 null,
                 null,
             )?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+                if (cursor.moveToFirst()) {
+                    val name = if (cursor.isNull(0)) null else cursor.getString(0)?.takeIf { it.isNotBlank() }
+                    val photo = if (cursor.isNull(1)) null else cursor.getString(1)?.takeIf { it.isNotBlank() }
+                    if (name != null || photo != null) name to photo else null
+                } else null
             }
         } catch (error: SecurityException) {
             return null
         } catch (error: Exception) {
             null
         }
-        contactCache[key] = CachedContact(name, now)
-        return name
+        contactCache[key] = CachedContact(details?.first, details?.second, now)
+        return details
     }
 
     @SuppressLint("MissingPermission")

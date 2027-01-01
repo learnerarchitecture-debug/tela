@@ -7,7 +7,12 @@
 > **Selection, bulk actions and safe delete**: local Trash with Undo and restore,
 > inbox multi-select bulk actions, smart conversation selection, clear delete
 > confirmations, duplicate cleanup, encrypted category tags and auto-clean for any
-> category. The remaining sections are still planned, not started. This is the next minor after `3.0.x`. It picks up
+> category. `3.1.0-alpha03` ships UI refresh pass 1: denser inbox rows, system contact
+> photo avatars, sticky day separators, a full-screen zoomable MMS photo viewer with
+> share/save, quick-reply strip and emoji row in the composer, and an unread badge on
+> the Messages tab. The rest of section 2 (two-pane, settings search/reorg, customisable
+> inbox, empty-state/onboarding refresh, accent theming, motion) and the remaining
+> sections are still planned, not started. This is the next minor after `3.0.x`. It picks up
 > where `3.0.0-alpha08` left off (MMS send + delete, instrumented tests, Settings and
 > Ledger simplification) and turns the themes users keep asking for — a clearer update
 > flow, a fresher UI, deeper security and powerful "select to delete" — into a concrete

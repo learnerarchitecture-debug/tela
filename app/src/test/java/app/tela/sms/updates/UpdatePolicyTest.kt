@@ -155,6 +155,7 @@ class UpdatePolicyTest {
         assertEquals("3.1.0-alpha01", WhatsNew.baseVersion("3.1.0-alpha01-debug"))
         assertTrue(WhatsNew.bundledVersions.contains("3.1.0-alpha01"))
         assertTrue(WhatsNew.bundledVersions.contains("3.1.0-alpha02"))
+        assertTrue(WhatsNew.bundledVersions.contains("3.1.0-alpha03"))
         assertEquals(WhatsNew.forVersion("3.1.0-alpha02"), WhatsNew.forVersion("3.1.0-alpha02-debug"))
         WhatsNew.bundledVersions.forEach { version ->
             val bundled = WhatsNew.forVersion(version)

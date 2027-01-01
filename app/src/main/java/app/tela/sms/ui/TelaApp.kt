@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -440,6 +442,7 @@ private fun MainTabs(
         bottomBar = {
             TelaNavigationBar(
                 selected = viewModel.selectedTab,
+                unreadMessages = viewModel.conversations.sumOf { it.unreadCount },
                 onSelect = { viewModel.selectedTab = it },
             )
         },
@@ -470,6 +473,7 @@ private data class TabSpec(val tab: TelaTab, val icon: ImageVector)
 @Composable
 private fun TelaNavigationBar(
     selected: TelaTab,
+    unreadMessages: Int,
     onSelect: (TelaTab) -> Unit,
 ) {
     val tabs = listOf(
@@ -489,10 +493,25 @@ private fun TelaNavigationBar(
                     selected = selected == spec.tab,
                     onClick = { onSelect(spec.tab) },
                     icon = {
-                        Icon(
-                            imageVector = spec.icon,
-                            contentDescription = spec.tab.label,
-                        )
+                        if (spec.tab == TelaTab.MESSAGES && unreadMessages > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(if (unreadMessages > 99) "99+" else unreadMessages.toString())
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = spec.icon,
+                                    contentDescription = spec.tab.label,
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = spec.icon,
+                                contentDescription = spec.tab.label,
+                            )
+                        }
                     },
                     label = { Text(text = spec.tab.label) },
                     alwaysShowLabel = true,

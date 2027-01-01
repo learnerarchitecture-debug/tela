@@ -4,6 +4,45 @@ All notable changes to Tela are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic
 versioning with pre-release tags such as `0.2.0-alpha01`.
 
+## [3.1.0-alpha03] - 2027-01-01
+
+UI refresh pass 1: denser inbox rows, system contact photos as avatars, sticky
+day separators, a full-screen MMS photo viewer with zoom and share/save, a
+richer composer with quick-reply strip and emoji row, and an unread badge on
+the Messages tab. Real on-device SMS is unchanged. Everything runs on the
+phone; 0 sent to cloud by Tela.
+
+### Added
+
+- **Contact photo avatars.** When Android Contacts permission is granted and
+  the sender is a saved contact with a photo, Tela shows that photo in the
+  inbox row, conversation header and contact card, decoded locally at a small
+  size. Without a photo, permission or on decode failure, the monogram
+  fallback stays.
+- **Sticky date separators.** Conversation messages are grouped by calendar day
+  with Today, Yesterday or date labels that stay pinned while scrolling.
+- **Full-screen MMS photo viewer.** Tap a stored MMS photo to open it
+  full-screen with pinch-zoom (1x-5x), drag while zoomed, double-tap zoom and
+  swipe between the conversation's photos. Share opens Android's share sheet
+  with a local cache copy; Save a copy writes to the location you choose.
+- **Richer composer.** Quick replies appear as a horizontal strip above the
+  message box when available, an emoji button toggles a local emoji row that
+  appends to the draft, and the queued photo preview stays above the box.
+- **Unread badge on Messages tab.** The bottom navigation shows an unread
+  count badge on Messages.
+- **Tests.** Unit tests for calendar-day grouping and labels; 330 total unit
+  tests passing; lint stays at the 2 pre-existing warnings; instrumented test
+  sources compile.
+
+### Changed
+
+- **Denser inbox rows.** Shorter rows with compact spacing, clearer sender
+  line, single-line preview, category dot and label, SIM chip and unread/star
+  badges.
+- Conversation date separator becomes a compact pill over an opaque strip so
+  messages do not show through pinned headers.
+- `versionCode` 21 -> 22, `versionName` `3.1.0-alpha02` -> `3.1.0-alpha03`.
+
 ## [3.1.0-alpha02] - 2027-01-01
 
 Selection, bulk actions and safe delete release: delete moves messages to a

@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Quickreply
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -147,6 +149,7 @@ import app.tela.sms.data.SmsEncoder
 import app.tela.sms.data.TelaCategory
 import app.tela.sms.data.UpiPaymentGuard
 import app.tela.sms.data.UpiPaymentWarning
+import app.tela.sms.telephony.ConversationDateGroups
 import app.tela.sms.telephony.MessageReminder
 import app.tela.sms.telephony.MmsAttachmentPrep
 import app.tela.sms.telephony.MmsParts
@@ -174,6 +177,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConversationScreen(
     conversation: Conversation,
@@ -246,6 +250,7 @@ fun ConversationScreen(
     var showDetailsFor by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var pendingOutgoingAttachment by remember { mutableStateOf<MmsAttachmentPrep.Pick?>(null) }
+    var viewerPhoto by remember { mutableStateOf<MessageAttachment?>(null) }
 
     BackHandler {
         if (selectedIds.isNotEmpty()) selectedIds = emptySet() else onBack()
@@ -319,8 +324,12 @@ fun ConversationScreen(
         }
     }
     val flagged = conversation.category == TelaCategory.FRAUD || conversation.category == TelaCategory.SPAM
-    val latestTimestamp = conversation.messages.lastOrNull()?.timestamp ?: 0L
-    val dateHeader = remember(latestTimestamp) { TelephonyFormatting.formatDateHeader(latestTimestamp) }
+    val dateGroups = remember(conversation.messages) {
+        ConversationDateGroups.group(conversation.messages)
+    }
+    val viewerPhotos = remember(conversation.messages) {
+        conversation.messages.flatMap { it.attachments }.filter { it.isImage }.distinctBy { it.partId }
+    }
     val selectedMessages = conversation.messages.filter { it.id in selectedIds }
     val allSelectedStarred = selectedMessages.isNotEmpty() && selectedMessages.all { it.id in starredMessageIds }
 
@@ -348,10 +357,10 @@ fun ConversationScreen(
         }
     }
 
-    LaunchedEffect(conversation.messages.size) {
+    LaunchedEffect(conversation.messages.size, dateGroups.size) {
         if (conversation.messages.isNotEmpty()) {
-            // Item 0 is the date separator; messages begin at index 1.
-            listState.animateScrollToItem(conversation.messages.lastIndex + 1)
+            val totalItems = conversation.messages.size + dateGroups.size
+            listState.animateScrollToItem((totalItems - 1).coerceAtLeast(0))
         }
     }
 
@@ -452,6 +461,7 @@ fun ConversationScreen(
                             },
                             onAttach = openAttachmentPicker,
                             scheduledCount = scheduledCount,
+                            quickReplies = quickReplies,
                             onOpenTemplates = { showTemplates = true },
                             onOpenSchedule = { showSchedule = true },
                             onOpenQuickReplies = { showQuickReplies = true },
@@ -498,38 +508,46 @@ fun ConversationScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            item(key = "date-separator") {
-                                DateSeparator(dateHeader)
-                            }
-                            itemsIndexed(
-                                items = conversation.messages,
-                                key = { _, message -> message.id },
-                            ) { _, message ->
-                                MessageBubble(
-                                    message = message,
-                                    onCopyOtp = { code ->
-                                        clipboard.setText(AnnotatedString(code))
-                                        onOtpCopied(code)
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("OTP copied to clipboard")
-                                        }
-                                    },
-                                    onRetry = { onRetryMessage(message.id) },
-                                    onOpenAttachment = { attachment -> pendingAttachment = attachment },
-                                    isStarred = message.id in starredMessageIds,
-                                    isSelectionMode = selectedIds.isNotEmpty(),
-                                    isSelected = message.id in selectedIds,
-                                    onToggleSelect = {
-                                        selectedIds = if (message.id in selectedIds) {
-                                            selectedIds - message.id
-                                        } else {
-                                            selectedIds + message.id
-                                        }
-                                    },
-                                )
+                            dateGroups.forEach { group ->
+                                stickyHeader(key = "date-${group.dayKey}") {
+                                    DateSeparator(group.label)
+                                }
+                                items(
+                                    items = group.messages,
+                                    key = { message -> message.id },
+                                ) { message ->
+                                    MessageBubble(
+                                        message = message,
+                                        onCopyOtp = { code ->
+                                            clipboard.setText(AnnotatedString(code))
+                                            onOtpCopied(code)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("OTP copied to clipboard")
+                                            }
+                                        },
+                                        onRetry = { onRetryMessage(message.id) },
+                                        onOpenAttachment = { attachment ->
+                                            if (attachment.isImage) {
+                                                viewerPhoto = attachment
+                                            } else {
+                                                pendingAttachment = attachment
+                                            }
+                                        },
+                                        isStarred = message.id in starredMessageIds,
+                                        isSelectionMode = selectedIds.isNotEmpty(),
+                                        isSelected = message.id in selectedIds,
+                                        onToggleSelect = {
+                                            selectedIds = if (message.id in selectedIds) {
+                                                selectedIds - message.id
+                                            } else {
+                                                selectedIds + message.id
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -617,6 +635,15 @@ fun ConversationScreen(
                 pendingAttachment = null
                 openMmsAttachment(context, selected)
             },
+        )
+    }
+
+    val photo = viewerPhoto
+    if (photo != null) {
+        MmsAttachmentViewerDialog(
+            attachments = viewerPhotos.ifEmpty { listOf(photo) },
+            initialPartId = photo.partId,
+            onDismiss = { viewerPhoto = null },
         )
     }
 
@@ -1128,6 +1155,7 @@ private fun ConversationTopBar(
                     initials = conversation.initials,
                     colorIndex = conversation.avatarColorIndex,
                     size = 40.dp,
+                    photoUri = conversation.contactPhotoUri,
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
@@ -1772,19 +1800,30 @@ private fun SafetyBanner(
 
 @Composable
 private fun DateSeparator(label: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            letterSpacing = 1.4.sp,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 1.2.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
+        }
     }
 }
 
@@ -2395,6 +2434,19 @@ private fun EmptyThread(modifier: Modifier = Modifier) {
     }
 }
 
+private val ComposerEmojis = listOf(
+    "\uD83D\uDE00",
+    "\uD83D\uDE0A",
+    "\uD83D\uDE02",
+    "\uD83D\uDC4D",
+    "\uD83D\uDE4F",
+    "\u2764\uFE0F",
+    "\uD83C\uDF89",
+    "\uD83D\uDE05",
+    "\uD83D\uDE2E",
+    "\uD83D\uDE22",
+)
+
 @Composable
 private fun MessageComposer(
     conversation: Conversation,
@@ -2405,12 +2457,14 @@ private fun MessageComposer(
     attachment: MmsAttachmentPrep.Pick? = null,
     onRemoveAttachment: () -> Unit = {},
     scheduledCount: Int = 0,
+    quickReplies: List<QuickReply> = emptyList(),
     onOpenTemplates: () -> Unit = {},
     onOpenSchedule: () -> Unit = {},
     onOpenQuickReplies: () -> Unit = {},
 ) {
     val smsInfo = remember(draft) { SmsEncoder.analyze(draft) }
     val isMms = attachment != null
+    var showEmojiRow by rememberSaveable { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -2425,6 +2479,41 @@ private fun MessageComposer(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
+            }
+            if (quickReplies.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Quick",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    quickReplies.take(8).forEach { reply ->
+                        Surface(
+                            onClick = {
+                                onDraftChange(
+                                    if (draft.isBlank()) reply.text else draft.trimEnd() + " " + reply.text,
+                                )
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            Text(
+                                text = reply.text,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
             }
             Row(
                 modifier = Modifier
@@ -2466,6 +2555,25 @@ private fun MessageComposer(
                     )
                 }
             }
+            if (showEmojiRow) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ComposerEmojis.forEach { emoji ->
+                        Text(
+                            text = emoji,
+                            fontSize = 24.sp,
+                            modifier = Modifier
+                                .clickable { onDraftChange(draft + emoji) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2478,6 +2586,17 @@ private fun MessageComposer(
                         imageVector = Icons.Rounded.AttachFile,
                         contentDescription = "Add attachment",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { showEmojiRow = !showEmojiRow }) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEmotions,
+                        contentDescription = if (showEmojiRow) "Hide emoji row" else "Add emoji",
+                        tint = if (showEmojiRow) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 OutlinedTextField(

@@ -9,6 +9,16 @@ package app.tela.sms.updates
 object WhatsNew {
 
     private val notesByVersion: Map<String, String> = mapOf(
+        "3.1.0-alpha03" to """
+            UI refresh pass 1
+            - Inbox rows are denser: sender, time, preview, category dot, SIM chip and unread badge fit in less vertical space.
+            - Contact photos from Android Contacts appear as avatars when permission is granted, with the monogram fallback when no photo exists or loading fails.
+            - Messages show sticky date separators for each calendar day.
+            - Tap an MMS photo to open a full-screen viewer with pinch-zoom, double-tap zoom, swipe between this conversation's photos, share and save a copy.
+            - The conversation composer shows a quick-reply strip, an emoji row toggle and the photo attachment preview before sending.
+            - The Messages tab in the bottom bar shows an unread count badge.
+            - Videos and other non-image attachments still open in another app after confirmation; Tela does not bundle a video player.
+        """.trimIndent(),
         "3.1.0-alpha02" to """
             Selection, bulk actions and safe delete
             - Deleting messages now moves them to Tela's local Trash first, with an Undo action in the snackbar.

@@ -83,6 +83,8 @@ data class Conversation(
     val subscriptionId: Int = -1,
     /** True when at least one message in this thread is an MMS. */
     val hasMms: Boolean = messages.any { it.isMms },
+    /** System contact photo URI when the sender is a saved contact with a photo. */
+    val contactPhotoUri: String? = null,
 ) {
     val preview: String
         get() {

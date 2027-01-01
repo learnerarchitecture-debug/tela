@@ -66,6 +66,7 @@ fun ContactCardDialog(
                     initials = conversation.initials,
                     colorIndex = conversation.avatarColorIndex,
                     size = 42.dp,
+                    photoUri = conversation.contactPhotoUri,
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
